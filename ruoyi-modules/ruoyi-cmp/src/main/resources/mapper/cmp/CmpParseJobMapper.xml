@@ -92,4 +92,13 @@
         where cmp_job_id = #{cmpJobId}
     </update>
 
+
+    <!-- 历史版本定位：按保存值的 manifest 摘要取任务行 -->
+    <select id="selectByManifestSha" resultMap="CmpParseJobResult">
+        <include refid="selectColumns"/>
+        where result_manifest_sha256 = #{manifestSha256}
+        order by id desc
+        limit 1
+    </select>
+
 </mapper>

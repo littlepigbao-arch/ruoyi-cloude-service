@@ -35,4 +35,15 @@ public interface CmpPropertyValueMapper
      */
     List<CmpPropertyValue> selectVersions(@Param("businessObjectId") String businessObjectId,
                                           @Param("propertyId") String propertyId);
+
+    /**
+     * 按主键精确读取（TASK-CMP-ITEMS-01 §7 历史回查）。
+     * 调用方必须核对行内 documentId 与路由全等，防跨文档读取。
+     */
+    CmpPropertyValue selectById(@Param("id") Long id);
+
+    /**
+     * 按文档列出全部版本行（概览一次性汇总用；参数化，不做字符串拼接）。
+     */
+    List<CmpPropertyValue> selectVersionsByDocumentId(@Param("documentId") String documentId);
 }

@@ -161,4 +161,23 @@ public class FakeCmpParseJobMapper implements CmpParseJobMapper
     {
         return new java.util.ArrayList<>(byId.values());
     }
+
+    /** 测试辅助：按 manifest 摘要查任务（历史资产定位）。 */
+    @Override
+    public CmpParseJob selectByManifestSha(@Param("manifestSha256") String manifestSha256)
+    {
+        if (manifestSha256 == null)
+        {
+            return null;
+        }
+        CmpParseJob found = null;
+        for (CmpParseJob job : byId.values())
+        {
+            if (manifestSha256.equals(job.getResultManifestSha256()))
+            {
+                found = job;
+            }
+        }
+        return found;
+    }
 }

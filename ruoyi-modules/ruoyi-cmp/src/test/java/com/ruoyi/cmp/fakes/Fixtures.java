@@ -251,4 +251,26 @@ public final class Fixtures
         block.put("assetId", assetId);
         return block;
     }
+
+    // ---------------- TASK-CMP-ITEMS-01：正式条目夹具 ----------------
+
+    /** 正式条目 ID（目录内真实条目，CMP-G01 A.1）。 */
+    public static final String REQUIREMENT_ID = "CMP-REQ-0001";
+
+    /** 另一个正式条目（CMP-G04），用于"不同条目"隔离用例。 */
+    public static final String REQUIREMENT_ID_2 = "CMP-REQ-0010";
+
+    /**
+     * 与服务端当前核验结果一致的结果身份（§5）。
+     * 判据全部来自 {@link #succeededJob(String)} 的 resultRef。
+     */
+    public static com.ruoyi.cmp.dto.ResultIdentity resultIdentity(String manifestSha)
+    {
+        com.ruoyi.cmp.dto.ResultIdentity identity = new com.ruoyi.cmp.dto.ResultIdentity();
+        identity.setJobId(JOB_ID);
+        identity.setAttemptNo(ATTEMPT_NO);
+        identity.setManifestSha256(manifestSha);
+        identity.setCmpJobId("cmpj-test000000000000000000000001");
+        return identity;
+    }
 }

@@ -32,6 +32,13 @@
         where document_id = #{documentId}
     </select>
 
+    <!-- §4.4 版本分配事务：锁定当前文档行，使同文档的属性版本分配在多实例下串行 -->
+    <select id="selectByDocumentIdForUpdate" resultMap="CmpDocumentResult">
+        <include refid="selectColumns"/>
+        where document_id = #{documentId}
+        for update
+    </select>
+
     <select id="selectPage" resultMap="CmpDocumentResult">
         <include refid="selectColumns"/>
         order by created_at desc, id desc

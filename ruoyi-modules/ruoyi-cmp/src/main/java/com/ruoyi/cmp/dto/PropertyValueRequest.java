@@ -24,6 +24,22 @@ public class PropertyValueRequest
     /** 是否展开后代章节 */
     private boolean includeDescendants;
 
+    /**
+     * 结果身份（TASK-CMP-ITEMS-01 §5）：前端浏览结构时获得的版本标识。
+     * 提供则必须与服务端当前核验结果一致，否则 409 RESULT_VERSION_CONFLICT。
+     */
+    private ResultIdentity resultIdentity;
+
+    public ResultIdentity getResultIdentity()
+    {
+        return resultIdentity;
+    }
+
+    public void setResultIdentity(ResultIdentity resultIdentity)
+    {
+        this.resultIdentity = resultIdentity;
+    }
+
     public String getPropertyId()
     {
         return propertyId;

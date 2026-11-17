@@ -347,8 +347,10 @@ public class CmpReviewRegressionTest extends TestCase
                 documentMapper, parseJobMapper, valueMapper, resultService);
 
         com.ruoyi.cmp.dto.PropertyValueRequest request = new com.ruoyi.cmp.dto.PropertyValueRequest();
-        request.setPropertyId("PROP-1");
-        request.setBusinessObjectId("BO-1");
+        request.setPropertyId(com.ruoyi.cmp.fakes.Fixtures.REQUIREMENT_ID);
+        request.setBusinessObjectId(com.ruoyi.cmp.fakes.Fixtures.DOCUMENT_ID);
+        request.setResultIdentity(com.ruoyi.cmp.fakes.Fixtures.resultIdentity(
+                CmpIds.sha256Hex(Fixtures.manifestBytes(defaultManifest()))));
         request.setSectionIds(java.util.Collections.singletonList("S1"));
         request.setIncludeDescendants(false);
         try
@@ -382,8 +384,10 @@ public class CmpReviewRegressionTest extends TestCase
         CmpPropertyValueService values = new CmpPropertyValueService(
                 documentMapper, parseJobMapper, valueMapper, resultService);
         com.ruoyi.cmp.dto.PropertyValueRequest request = new com.ruoyi.cmp.dto.PropertyValueRequest();
-        request.setPropertyId("PROP-1");
-        request.setBusinessObjectId("BO-1");
+        request.setPropertyId(com.ruoyi.cmp.fakes.Fixtures.REQUIREMENT_ID);
+        request.setBusinessObjectId(com.ruoyi.cmp.fakes.Fixtures.DOCUMENT_ID);
+        request.setResultIdentity(com.ruoyi.cmp.fakes.Fixtures.resultIdentity(
+                CmpIds.sha256Hex(Fixtures.manifestBytes(defaultManifest()))));
         request.setSectionIds(java.util.Collections.singletonList("S1"));
         request.setIncludeDescendants(false);
         assertNotNull("完整发布应可预览", values.preview(Fixtures.DOCUMENT_ID, request));

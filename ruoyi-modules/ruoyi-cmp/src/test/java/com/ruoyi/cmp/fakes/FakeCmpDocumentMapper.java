@@ -16,6 +16,9 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 public class FakeCmpDocumentMapper implements CmpDocumentMapper
 {
+    /** 加锁查询调用次数（测试断言用）。 */
+    public int forUpdateCalls = 0;
+
     private final Map<String, CmpDocument> byDocumentId = new LinkedHashMap<>();
     private final AtomicLong idGen = new AtomicLong(0);
 
@@ -47,5 +50,14 @@ public class FakeCmpDocumentMapper implements CmpDocumentMapper
     public long countAll()
     {
         return byDocumentId.size();
+    }
+
+    /** 测试替身无数据库锁语义：返回同一行即可（并发由真实 MySQL 用例覆盖）。 */
+    @Override
+    public CmpDocument selectByDocumentIdForUpdate(@Param("documentId") String documentId)
+    {
+        // 计数：用于断言写路径确实走了加锁查询（复核 P1-1 回归）
+        forUpdateCalls++;
+        return selectByDocumentId(documentId);
     }
 }

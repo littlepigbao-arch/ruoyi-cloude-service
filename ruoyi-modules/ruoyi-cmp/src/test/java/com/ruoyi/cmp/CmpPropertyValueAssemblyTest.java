@@ -26,6 +26,7 @@ import java.util.List;
 public class CmpPropertyValueAssemblyTest extends TestCase
 {
     private CmpPropertyValueService service;
+    private String manifestSha;
 
     @Override
     protected void setUp()
@@ -43,7 +44,8 @@ public class CmpPropertyValueAssemblyTest extends TestCase
         storage.seed("cmp-structured", Fixtures.STRUCTURE_KEY, structureBytes);
         // R2-2：结果可用性现在核验资产实物，正例夹具必须包含真实资产字节
         storage.seed("cmp-assets", Fixtures.assetKey(), Fixtures.ASSET_BYTES);
-        CmpParseJob job = Fixtures.succeededJob(CmpIds.sha256Hex(manifestBytes));
+        manifestSha = CmpIds.sha256Hex(manifestBytes);
+        CmpParseJob job = Fixtures.succeededJob(manifestSha);
         parseJobMapper.insert(job);
         documentMapper.insert(Fixtures.storedDocument());
 
@@ -55,8 +57,10 @@ public class CmpPropertyValueAssemblyTest extends TestCase
     private PropertyValueRequest request(List<String> sectionIds, boolean includeDescendants)
     {
         PropertyValueRequest request = new PropertyValueRequest();
-        request.setPropertyId("PROP-TITLE");
-        request.setBusinessObjectId("BO-1");
+        // TASK-CMP-ITEMS-01：对象 = 文档，条目 = 目录内正式 ID，并携带结果身份
+        request.setPropertyId(Fixtures.REQUIREMENT_ID);
+        request.setBusinessObjectId(Fixtures.DOCUMENT_ID);
+        request.setResultIdentity(Fixtures.resultIdentity(manifestSha));
         request.setSectionIds(sectionIds);
         request.setIncludeDescendants(includeDescendants);
         return request;
@@ -66,8 +70,8 @@ public class CmpPropertyValueAssemblyTest extends TestCase
     {
         ObjectNode preview = service.preview(Fixtures.DOCUMENT_ID, request(Collections.singletonList("S1"), true));
 
-        assertEquals("PROP-TITLE", preview.path("propertyId").asText());
-        assertEquals("BO-1", preview.path("businessObjectId").asText());
+        assertEquals(Fixtures.REQUIREMENT_ID, preview.path("propertyId").asText());
+        assertEquals(Fixtures.DOCUMENT_ID, preview.path("businessObjectId").asText());
         JsonNode resolved = preview.path("value").path("selection").path("resolvedSectionIds");
         assertEquals("S1 展开后代 S2/S3", 3, resolved.size());
 

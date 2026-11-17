@@ -49,15 +49,33 @@ public class StructureResponse
     private ManifestRef manifest;
     private Object warnings;
 
+    /**
+     * 结果身份（TASK-CMP-ITEMS-01 §5）：前端保存当前浏览结构时携带的版本标识。
+     * 预览/保存必须原样带回，服务端据此判定是否发生版本变化。
+     */
+    private ResultIdentity resultIdentity;
+
     public StructureResponse()
     {
     }
 
-    public StructureResponse(Object structure, ManifestRef manifest, Object warnings)
+    public StructureResponse(Object structure, ManifestRef manifest, Object warnings,
+                             ResultIdentity resultIdentity)
     {
         this.structure = structure;
         this.manifest = manifest;
         this.warnings = warnings;
+        this.resultIdentity = resultIdentity;
+    }
+
+    public ResultIdentity getResultIdentity()
+    {
+        return resultIdentity;
+    }
+
+    public void setResultIdentity(ResultIdentity resultIdentity)
+    {
+        this.resultIdentity = resultIdentity;
     }
 
     public Object getStructure()

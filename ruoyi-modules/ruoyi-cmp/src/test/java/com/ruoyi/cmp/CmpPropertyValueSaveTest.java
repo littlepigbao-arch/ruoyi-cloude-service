@@ -28,6 +28,7 @@ public class CmpPropertyValueSaveTest extends TestCase
 {
     private FakeCmpPropertyValueMapper valueMapper;
     private CmpPropertyValueService service;
+    private String manifestSha;
 
     @Override
     protected void setUp()
@@ -44,7 +45,8 @@ public class CmpPropertyValueSaveTest extends TestCase
         storage.seed("cmp-structured", Fixtures.STRUCTURE_KEY, structureBytes);
         // R2-2：结果可用性现在核验资产实物，正例夹具必须包含真实资产字节
         storage.seed("cmp-assets", Fixtures.assetKey(), Fixtures.ASSET_BYTES);
-        CmpParseJob job = Fixtures.succeededJob(CmpIds.sha256Hex(manifestBytes));
+        manifestSha = CmpIds.sha256Hex(manifestBytes);
+        CmpParseJob job = Fixtures.succeededJob(manifestSha);
         parseJobMapper.insert(job);
         documentMapper.insert(Fixtures.storedDocument());
 
@@ -52,11 +54,16 @@ public class CmpPropertyValueSaveTest extends TestCase
         service = new CmpPropertyValueService(documentMapper, parseJobMapper, valueMapper, resultService);
     }
 
+    /**
+     * TASK-CMP-ITEMS-01：对象固定为文档（businessObjectId=documentId），
+     * 条目使用目录内正式 ID；携带与服务端一致的结果身份。
+     */
     private PropertyValueRequest request(String businessObjectId, String propertyId)
     {
         PropertyValueRequest request = new PropertyValueRequest();
         request.setPropertyId(propertyId);
         request.setBusinessObjectId(businessObjectId);
+        request.setResultIdentity(Fixtures.resultIdentity(manifestSha));
         request.setSectionIds(Collections.singletonList("S1"));
         request.setIncludeDescendants(true);
         return request;
@@ -64,13 +71,13 @@ public class CmpPropertyValueSaveTest extends TestCase
 
     public void testSaveAppendsVersionAndKeepsOldRows() throws Exception
     {
-        PropertyValueView v1 = service.save(Fixtures.DOCUMENT_ID, request("BO-1", "PROP-TITLE"));
+        PropertyValueView v1 = service.save(Fixtures.DOCUMENT_ID, request(Fixtures.DOCUMENT_ID, Fixtures.REQUIREMENT_ID));
         assertEquals("首个版本为 1", 1, v1.getVersionNo().intValue());
         assertEquals(4, v1.getItemCount().intValue());
         assertNotNull(v1.getValueSha256());
         assertEquals(Fixtures.JOB_ID, v1.getResult().getJobId());
 
-        PropertyValueView v2 = service.save(Fixtures.DOCUMENT_ID, request("BO-1", "PROP-TITLE"));
+        PropertyValueView v2 = service.save(Fixtures.DOCUMENT_ID, request(Fixtures.DOCUMENT_ID, Fixtures.REQUIREMENT_ID));
         assertEquals("第二次保存版本递增", 2, v2.getVersionNo().intValue());
 
         List<CmpPropertyValue> rows = valueMapper.allRows();
@@ -88,34 +95,40 @@ public class CmpPropertyValueSaveTest extends TestCase
         assertEquals(expectedSha, oldRow.getValueSha256());
     }
 
+    /**
+     * 版本按 (对象, 条目) 独立分配。
+     *
+     * TASK-CMP-ITEMS-01 起对象恒等于文档，因此"对象不同"在正式写入中不再出现；
+     * 这里改为验证**不同条目**版本互不影响（同一隔离语义），并保留原行数断言。
+     */
     public void testVersionsAreScopedByBusinessObjectAndProperty() throws Exception
     {
-        service.save(Fixtures.DOCUMENT_ID, request("BO-1", "PROP-TITLE"));
-        service.save(Fixtures.DOCUMENT_ID, request("BO-1", "PROP-TITLE"));
-        PropertyValueView other = service.save(Fixtures.DOCUMENT_ID, request("BO-2", "PROP-TITLE"));
-        assertEquals("不同业务对象版本独立", 1, other.getVersionNo().intValue());
+        service.save(Fixtures.DOCUMENT_ID, request(Fixtures.DOCUMENT_ID, Fixtures.REQUIREMENT_ID));
+        service.save(Fixtures.DOCUMENT_ID, request(Fixtures.DOCUMENT_ID, Fixtures.REQUIREMENT_ID));
+        PropertyValueView other = service.save(Fixtures.DOCUMENT_ID, request(Fixtures.DOCUMENT_ID, Fixtures.REQUIREMENT_ID_2));
+        assertEquals("不同条目版本独立", 1, other.getVersionNo().intValue());
         assertEquals(3, valueMapper.allRows().size());
     }
 
     public void testListDescendingByVersionAndSpecificVersion() throws Exception
     {
-        service.save(Fixtures.DOCUMENT_ID, request("BO-1", "PROP-TITLE"));
-        service.save(Fixtures.DOCUMENT_ID, request("BO-1", "PROP-TITLE"));
-        service.save(Fixtures.DOCUMENT_ID, request("BO-1", "PROP-TITLE"));
+        service.save(Fixtures.DOCUMENT_ID, request(Fixtures.DOCUMENT_ID, Fixtures.REQUIREMENT_ID));
+        service.save(Fixtures.DOCUMENT_ID, request(Fixtures.DOCUMENT_ID, Fixtures.REQUIREMENT_ID));
+        service.save(Fixtures.DOCUMENT_ID, request(Fixtures.DOCUMENT_ID, Fixtures.REQUIREMENT_ID));
 
-        List<PropertyValueView> all = service.list(Fixtures.DOCUMENT_ID, "BO-1", "PROP-TITLE", null);
+        List<PropertyValueView> all = service.list(Fixtures.DOCUMENT_ID, Fixtures.DOCUMENT_ID, Fixtures.REQUIREMENT_ID, null);
         assertEquals(3, all.size());
         assertEquals("降序", 3, all.get(0).getVersionNo().intValue());
         assertEquals(2, all.get(1).getVersionNo().intValue());
         assertEquals(1, all.get(2).getVersionNo().intValue());
 
-        List<PropertyValueView> specific = service.list(Fixtures.DOCUMENT_ID, "BO-1", "PROP-TITLE", 2);
+        List<PropertyValueView> specific = service.list(Fixtures.DOCUMENT_ID, Fixtures.DOCUMENT_ID, Fixtures.REQUIREMENT_ID, 2);
         assertEquals(1, specific.size());
         assertEquals(2, specific.get(0).getVersionNo().intValue());
 
         try
         {
-            service.list(Fixtures.DOCUMENT_ID, "BO-1", "PROP-TITLE", 99);
+            service.list(Fixtures.DOCUMENT_ID, Fixtures.DOCUMENT_ID, Fixtures.REQUIREMENT_ID, 99);
             fail("不存在版本须 404");
         }
         catch (com.ruoyi.cmp.service.CmpException expected)
@@ -128,7 +141,7 @@ public class CmpPropertyValueSaveTest extends TestCase
     {
         try
         {
-            service.list(Fixtures.DOCUMENT_ID, null, "PROP-TITLE", null);
+            service.list(Fixtures.DOCUMENT_ID, null, Fixtures.REQUIREMENT_ID, null);
             fail("缺 businessObjectId 须 400");
         }
         catch (com.ruoyi.cmp.service.CmpException expected)
@@ -141,7 +154,7 @@ public class CmpPropertyValueSaveTest extends TestCase
     {
         try
         {
-            service.list("cmp-mvp-ffffffffffffffffffffffffffffffff", "BO-1", "PROP-TITLE", null);
+            service.list("cmp-mvp-ffffffffffffffffffffffffffffffff", Fixtures.DOCUMENT_ID, Fixtures.REQUIREMENT_ID, null);
             fail("未知文档须 404");
         }
         catch (com.ruoyi.cmp.service.CmpException expected)

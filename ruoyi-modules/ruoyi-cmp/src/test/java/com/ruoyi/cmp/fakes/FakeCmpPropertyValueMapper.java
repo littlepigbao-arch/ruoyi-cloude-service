@@ -107,4 +107,37 @@ public class FakeCmpPropertyValueMapper implements CmpPropertyValueMapper
     {
         return rows.size();
     }
+
+    /** 测试辅助：按主键精确读取。 */
+    @Override
+    public CmpPropertyValue selectById(@Param("id") Long id)
+    {
+        if (id == null)
+        {
+            return null;
+        }
+        for (CmpPropertyValue row : rows)
+        {
+            if (id.equals(row.getId()))
+            {
+                return copy(row);
+            }
+        }
+        return null;
+    }
+
+    /** 测试辅助：按文档列出全部版本行（概览一次汇总）。 */
+    @Override
+    public List<CmpPropertyValue> selectVersionsByDocumentId(@Param("documentId") String documentId)
+    {
+        List<CmpPropertyValue> out = new ArrayList<>();
+        for (CmpPropertyValue row : rows)
+        {
+            if (documentId != null && documentId.equals(row.getDocumentId()))
+            {
+                out.add(copy(row));
+            }
+        }
+        return out;
+    }
 }

@@ -72,6 +72,32 @@ public class PropertyValueView
     private Object value;
     private String createdAt;
 
+    /** 是否为 v1（演示时代）只读历史记录 —— 不参与正式 54 项进度。 */
+    private Boolean legacy;
+
+    /** 该版本定位信息是否完整、能否回查来源（v1 可能为 false）。 */
+    private Boolean sourceAvailable;
+
+    public Boolean getLegacy()
+    {
+        return legacy;
+    }
+
+    public void setLegacy(Boolean legacy)
+    {
+        this.legacy = legacy;
+    }
+
+    public Boolean getSourceAvailable()
+    {
+        return sourceAvailable;
+    }
+
+    public void setSourceAvailable(Boolean sourceAvailable)
+    {
+        this.sourceAvailable = sourceAvailable;
+    }
+
     public Long getId()
     {
         return id;

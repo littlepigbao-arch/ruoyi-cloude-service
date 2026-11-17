@@ -1,0 +1,735 @@
+{
+  "catalogVersion": "cmp-requirements-v1",
+  "source": {
+    "file": "应用场景1：CMP规则库拆解.xls",
+    "format": "GB18030 tab-separated text with .xls extension",
+    "sha256": "02388c72849c1b6b5bd7790a5e2ca3a08fa51a33f671b918d243e7b85d0ee9fb",
+    "recordNumbering": "1-based nonempty logical records; not native Excel row numbers",
+    "proposedCatalogSha256": "8c9be155371ee77907b980d2c7b921c7e379353b597c62e9ef4ad1912c2259c1"
+  },
+  "groupCount": 9,
+  "itemCount": 54,
+  "sourceMarkedCount": 13,
+  "groups": [
+    {
+      "groupId": "CMP-G01",
+      "sourceCode": "A.1",
+      "labelZh": "A.1 概述",
+      "labelEn": "A.1 Introduction",
+      "sortOrder": 1,
+      "itemCount": 4
+    },
+    {
+      "groupId": "CMP-G02",
+      "sourceCode": "A.2",
+      "labelZh": "A.2 构型管理组织",
+      "labelEn": "A.2 Configuration Management Organization",
+      "sortOrder": 2,
+      "itemCount": 1
+    },
+    {
+      "groupId": "CMP-G03",
+      "sourceCode": "A.3",
+      "labelZh": "A.3 软件构型管理环境",
+      "labelEn": "A.3 Software CM Environment",
+      "sortOrder": 3,
+      "itemCount": 3
+    },
+    {
+      "groupId": "CMP-G04",
+      "sourceCode": "A.4",
+      "labelZh": "A.4 构型标识",
+      "labelEn": "A.4 Configuration identification",
+      "sortOrder": 4,
+      "itemCount": 15
+    },
+    {
+      "groupId": "CMP-G05",
+      "sourceCode": "A.5",
+      "labelZh": "A.5构型控制",
+      "labelEn": "A.5 Configuration Control",
+      "sortOrder": 5,
+      "itemCount": 18
+    },
+    {
+      "groupId": "CMP-G06",
+      "sourceCode": "A.5",
+      "labelZh": "A.5 构型纪实",
+      "labelEn": "A.5 Configuration Status Accounting",
+      "sortOrder": 6,
+      "itemCount": 4
+    },
+    {
+      "groupId": "CMP-G07",
+      "sourceCode": "A.6",
+      "labelZh": "A.6构型审核",
+      "labelEn": "A.6 Configuration Audit",
+      "sortOrder": 7,
+      "itemCount": 3
+    },
+    {
+      "groupId": "CMP-G08",
+      "sourceCode": "A.7",
+      "labelZh": "A.7 软件构型管理生命周期数据",
+      "labelEn": "A.7 Software CM Data",
+      "sortOrder": 8,
+      "itemCount": 0
+    },
+    {
+      "groupId": "CMP-G09",
+      "sourceCode": "A.8",
+      "labelZh": "A.8 次级供应商构型管理",
+      "labelEn": "A.8 CM for SUB-TIER SUPPLIER(s)",
+      "sortOrder": 9,
+      "itemCount": 6
+    }
+  ],
+  "items": [
+    {
+      "propertyId": "CMP-REQ-0001",
+      "groupId": "CMP-G01",
+      "sortOrder": 1,
+      "labelZh": "目的和范围",
+      "labelEn": "Purpose and the scope of this CMP",
+      "sourceMarked": false,
+      "sourceRecordNos": [
+        5,
+        6
+      ]
+    },
+    {
+      "propertyId": "CMP-REQ-0002",
+      "groupId": "CMP-G01",
+      "sortOrder": 2,
+      "labelZh": "工作包内容",
+      "labelEn": "The contexts of work-package and the main deliverable",
+      "sourceMarked": false,
+      "sourceRecordNos": [
+        7,
+        8
+      ]
+    },
+    {
+      "propertyId": "CMP-REQ-0003",
+      "groupId": "CMP-G01",
+      "sortOrder": 3,
+      "labelZh": "引用文件、参考标准、适用于本项目的构型管理文件清单",
+      "labelEn": "Reference documents, including supplier’s internal documents and international/industrial standard.",
+      "sourceMarked": false,
+      "sourceRecordNos": [
+        9,
+        10
+      ]
+    },
+    {
+      "propertyId": "CMP-REQ-0004",
+      "groupId": "CMP-G01",
+      "sortOrder": 4,
+      "labelZh": "术语定义和缩略语",
+      "labelEn": "Terminology and acronym",
+      "sourceMarked": false,
+      "sourceRecordNos": [
+        11,
+        12
+      ]
+    },
+    {
+      "propertyId": "CMP-REQ-0005",
+      "groupId": "CMP-G02",
+      "sortOrder": 5,
+      "labelZh": "供应商内部的构型管理组织体系（推荐用图表明层级关系），每个角色的职责以及与COMAC之间的接口",
+      "labelEn": "A diagram is highly recommended to show the hieracy and the structure of supplier’s internal configuration management organization and the responsibility of each part and the interface with COMAC should be described in this chapter.",
+      "sourceMarked": false,
+      "sourceRecordNos": [
+        15,
+        16
+      ]
+    },
+    {
+      "propertyId": "CMP-REQ-0006",
+      "groupId": "CMP-G03",
+      "sortOrder": 6,
+      "labelZh": "软件构型管理工具",
+      "labelEn": "SCM tools",
+      "sourceMarked": false,
+      "sourceRecordNos": [
+        19,
+        20
+      ]
+    },
+    {
+      "propertyId": "CMP-REQ-0007",
+      "groupId": "CMP-G03",
+      "sortOrder": 7,
+      "labelZh": "软件构型管理方法和程序",
+      "labelEn": "SCM method and procedures",
+      "sourceMarked": false,
+      "sourceRecordNos": [
+        21,
+        22
+      ]
+    },
+    {
+      "propertyId": "CMP-REQ-0008",
+      "groupId": "CMP-G03",
+      "sortOrder": 8,
+      "labelZh": "标准",
+      "labelEn": "Standards",
+      "sourceMarked": false,
+      "sourceRecordNos": [
+        23,
+        24
+      ]
+    },
+    {
+      "propertyId": "CMP-REQ-0009",
+      "groupId": "CMP-G04",
+      "sortOrder": 9,
+      "labelZh": "唯一标识产品构型的方式（如件号、件号加版本（或更改号）组合、图号加版本（或更改号）组合等）",
+      "labelEn": "Configuration identifier to uniquely identify the product configuration (such as part number, combination of part number and version (or modification number), combination of drawing number and version (or modification number), etc.). It is necessary to clearly indicate whether the products with the same part number are interchangeable",
+      "sourceMarked": true,
+      "sourceRecordNos": [
+        27,
+        28
+      ]
+    },
+    {
+      "propertyId": "CMP-REQ-0010",
+      "groupId": "CMP-G04",
+      "sortOrder": 10,
+      "labelZh": "产品标识号编号规则（包括件号、版本、更改号等），以及每位代码的含义和变化规律",
+      "labelEn": "The numbering forms and conventions to be adopted for product (include part number, revision, and/or mod number, etc.)and indication and changing regularity of each code. See the example below",
+      "sourceMarked": true,
+      "sourceRecordNos": [
+        29,
+        30
+      ]
+    },
+    {
+      "propertyId": "CMP-REQ-0011",
+      "groupId": "CMP-G04",
+      "sortOrder": 11,
+      "labelZh": "互换性和替换性的分类和判断原则",
+      "labelEn": "Category and decision tree(or logic tree) of interchangeability and replaceability of product.",
+      "sourceMarked": true,
+      "sourceRecordNos": [
+        31,
+        32
+      ]
+    },
+    {
+      "propertyId": "CMP-REQ-0012",
+      "groupId": "CMP-G04",
+      "sortOrder": 12,
+      "labelZh": "构型文件（产品规范、接口控制文件、ATP、QTP、图样/数模、细目表、超差、使用手册等）的编号类型和规则，并给出作为产品直接生产依据的数据类型（如数模、细目表、更改单等）",
+      "labelEn": "The numbering rules to be adopted for configuration documents(product specification, interface control document (ICD), ATP, QTP, drawing/ model, prat list, deviations/waivers, service manual, etc.), and the configuration data types that constitute the basis for manufacturing of its PRODUCT(such as 3D model, PL, change order etc. )",
+      "sourceMarked": true,
+      "sourceRecordNos": [
+        33,
+        34
+      ]
+    },
+    {
+      "propertyId": "CMP-REQ-0013",
+      "groupId": "CMP-G04",
+      "sortOrder": 13,
+      "labelZh": "机载软件标识号与其对应机载设备标识号之间的关联关系",
+      "labelEn": "The association between identifier of airborne software and its corresponding hardware",
+      "sourceMarked": true,
+      "sourceRecordNos": [
+        35,
+        36
+      ]
+    },
+    {
+      "propertyId": "CMP-REQ-0014",
+      "groupId": "CMP-G04",
+      "sortOrder": 14,
+      "labelZh": "图号/ATP编号与产品构型的关系，即一份图纸/ATP仅包含一个产品的构型还是包含多个产品的构型",
+      "labelEn": "The relationship between drawing/ATP number and its product configuration, i.e. one copy of drawing/ATP contains the configuration of just one kind of product or multiple products.",
+      "sourceMarked": true,
+      "sourceRecordNos": [
+        37,
+        38
+      ]
+    },
+    {
+      "propertyId": "CMP-REQ-0015",
+      "groupId": "CMP-G04",
+      "sortOrder": 15,
+      "labelZh": "举例说明有效性的类型、表达方式和管理规则",
+      "labelEn": "Examples are given to illustrate the types of effectivity and management rules",
+      "sourceMarked": true,
+      "sourceRecordNos": [
+        39,
+        40
+      ]
+    },
+    {
+      "propertyId": "CMP-REQ-0016",
+      "groupId": "CMP-G04",
+      "sortOrder": 16,
+      "labelZh": "实物标识方法，给出标记、铭牌的示例",
+      "labelEn": "The method and management procedure for physical product marking and the examples of marking and nameplate should be provided.",
+      "sourceMarked": true,
+      "sourceRecordNos": [
+        41,
+        42
+      ]
+    },
+    {
+      "propertyId": "CMP-REQ-0017",
+      "groupId": "CMP-G04",
+      "sortOrder": 17,
+      "labelZh": "对有使用要求或使用限制的产品/设备标识方法",
+      "labelEn": "The identification for the product/equipment intended for special or limited use",
+      "sourceMarked": true,
+      "sourceRecordNos": [
+        43,
+        44
+      ]
+    },
+    {
+      "propertyId": "CMP-REQ-0018",
+      "groupId": "CMP-G04",
+      "sortOrder": 18,
+      "labelZh": "构型项的划分原则",
+      "labelEn": "The principle of configuration item division.",
+      "sourceMarked": false,
+      "sourceRecordNos": [
+        45,
+        46
+      ]
+    },
+    {
+      "propertyId": "CMP-REQ-0019",
+      "groupId": "CMP-G04",
+      "sortOrder": 19,
+      "labelZh": "产品结构的建立和维护原则",
+      "labelEn": "The principle of establishment and maintenance of product structure.",
+      "sourceMarked": false,
+      "sourceRecordNos": [
+        47,
+        48
+      ]
+    },
+    {
+      "propertyId": "CMP-REQ-0020",
+      "groupId": "CMP-G04",
+      "sortOrder": 20,
+      "labelZh": "件号、图号、ATP编号、QTP编号之间的对应关系",
+      "labelEn": "The association between part number, drawing number, ATP number and QTP number.",
+      "sourceMarked": false,
+      "sourceRecordNos": [
+        49,
+        50
+      ]
+    },
+    {
+      "propertyId": "CMP-REQ-0021",
+      "groupId": "CMP-G04",
+      "sortOrder": 21,
+      "labelZh": "内部建立的基线种类、建立基线的节点，纳入基线的产品构型信息和对应的构型文件",
+      "labelEn": "The configuration baselines to be established, schedules of baseline establishment, the type of product configuration information and cofiguraiton documents to be included, and the management procedure.",
+      "sourceMarked": false,
+      "sourceRecordNos": [
+        51,
+        52
+      ]
+    },
+    {
+      "propertyId": "CMP-REQ-0022",
+      "groupId": "CMP-G04",
+      "sortOrder": 22,
+      "labelZh": "不同阶段构型标识规则的差异（例如产品研制阶段和批生产阶段）",
+      "labelEn": "Differences in configuration identification rules between different phases (e.g. product development phase and batch production phase).",
+      "sourceMarked": false,
+      "sourceRecordNos": [
+        53,
+        54
+      ]
+    },
+    {
+      "propertyId": "CMP-REQ-0023",
+      "groupId": "CMP-G04",
+      "sortOrder": 23,
+      "labelZh": "产品构型信息的发放过程",
+      "labelEn": "The release and transfer procedure of product CM information.",
+      "sourceMarked": false,
+      "sourceRecordNos": [
+        55,
+        56
+      ]
+    },
+    {
+      "propertyId": "CMP-REQ-0024",
+      "groupId": "CMP-G05",
+      "sortOrder": 24,
+      "labelZh": "工程更改的分类及分类原则",
+      "labelEn": "Classification of engineering change and the principle of change classification judgment",
+      "sourceMarked": true,
+      "sourceRecordNos": [
+        59,
+        60
+      ]
+    },
+    {
+      "propertyId": "CMP-REQ-0025",
+      "groupId": "CMP-G05",
+      "sortOrder": 25,
+      "labelZh": "不同类别更改对产品标识号、图纸/数模标识号、文件标识号的影响，发生更改后的标识变化规则，示例",
+      "labelEn": "The impact on identification numbering of product, drawing/model and document by different categories of changes, examples are suggested to list here",
+      "sourceMarked": true,
+      "sourceRecordNos": [
+        61,
+        62
+      ]
+    },
+    {
+      "propertyId": "CMP-REQ-0026",
+      "groupId": "CMP-G05",
+      "sortOrder": 26,
+      "labelZh": "零件更改后再标识决策逻辑",
+      "labelEn": "The decision tree(or logic tree) of part re-identification.",
+      "sourceMarked": true,
+      "sourceRecordNos": [
+        63,
+        64
+      ]
+    },
+    {
+      "propertyId": "CMP-REQ-0027",
+      "groupId": "CMP-G05",
+      "sortOrder": 27,
+      "labelZh": "供应商与COMAC之间工程更改传递的流程，以及供应商的工程更改控制程序，包括详细的控制流程和影响到与COMAC协定的接口时的控制流程；",
+      "labelEn": "The transfer process of engineering changes between supplier and COMAC and supplier’s internal engineering change control procedure, including flow chart(s) of change control process, and the control process when interface between COMAC and supplier is affected.",
+      "sourceMarked": false,
+      "sourceRecordNos": [
+        65,
+        66
+      ]
+    },
+    {
+      "propertyId": "CMP-REQ-0028",
+      "groupId": "CMP-G05",
+      "sortOrder": 28,
+      "labelZh": "更改控制相关表单的模板/样例；",
+      "labelEn": "The related templates of engineering change control should be provided in appendix.",
+      "sourceMarked": false,
+      "sourceRecordNos": [
+        67,
+        68
+      ]
+    },
+    {
+      "propertyId": "CMP-REQ-0029",
+      "groupId": "CMP-G05",
+      "sortOrder": 29,
+      "labelZh": "工程更改评估程序，包括确保工程更改评估全面的方法；",
+      "labelEn": "Engineering change assessment procedure, including the methods to ensure that the engineering change assessment is comprehensive.",
+      "sourceMarked": false,
+      "sourceRecordNos": [
+        69,
+        70
+      ]
+    },
+    {
+      "propertyId": "CMP-REQ-0030",
+      "groupId": "CMP-G05",
+      "sortOrder": 30,
+      "labelZh": "工程更改的决策组织、决策机制和准则；",
+      "labelEn": "The authority that makes the decisions related to engineering changes, the composition of the authority, and the work and procedure of authority.",
+      "sourceMarked": false,
+      "sourceRecordNos": [
+        71,
+        72
+      ]
+    },
+    {
+      "propertyId": "CMP-REQ-0031",
+      "groupId": "CMP-G05",
+      "sortOrder": 31,
+      "labelZh": "工程更改落实程序，包括工程更改状态监控方法和更改完整性落实程序",
+      "labelEn": "Engineering change implementation procedure, including the methods for engineering change status monitoring and procedures to ensure the engineering change to be fully implemented.",
+      "sourceMarked": false,
+      "sourceRecordNos": [
+        73,
+        74
+      ]
+    },
+    {
+      "propertyId": "CMP-REQ-0032",
+      "groupId": "CMP-G05",
+      "sortOrder": 32,
+      "labelZh": "偏离和超差的处理程序，包括处理流程图、批准机构等；",
+      "labelEn": "Processes and procedures for deviations and waivers, including flow chart(s) of deviations and waivers control procedures, authorization organization, etc.",
+      "sourceMarked": false,
+      "sourceRecordNos": [
+        75,
+        76
+      ]
+    },
+    {
+      "propertyId": "CMP-REQ-0033",
+      "groupId": "CMP-G05",
+      "sortOrder": 33,
+      "labelZh": "保证接口构型控制遵循COMAC要求所采取的措施；",
+      "labelEn": "Measures to ensure that interfaces will be managed following COMAC’s requirements.",
+      "sourceMarked": false,
+      "sourceRecordNos": [
+        77,
+        78
+      ]
+    },
+    {
+      "propertyId": "CMP-REQ-0034",
+      "groupId": "CMP-G05",
+      "sortOrder": 34,
+      "labelZh": "更改执行有效性的确定原则，已交付产品落实更改的操作程序；",
+      "labelEn": "The determination principle of effectivity of engineering change and the engineering change implementation procedure on delivered product.",
+      "sourceMarked": false,
+      "sourceRecordNos": [
+        79,
+        80
+      ]
+    },
+    {
+      "propertyId": "CMP-REQ-0035",
+      "groupId": "CMP-G05",
+      "sortOrder": 35,
+      "labelZh": "不同阶段构型控制规则的差异（例如产品研制阶段和批生产阶段）",
+      "labelEn": "Differences in configuration control rules between different phases (e.g. product development phase and batch production phase).",
+      "sourceMarked": false,
+      "sourceRecordNos": [
+        81,
+        82
+      ]
+    },
+    {
+      "propertyId": "CMP-REQ-0036",
+      "groupId": "CMP-G05",
+      "sortOrder": 36,
+      "labelZh": "产品问题报告的内容和标识规则、问题报告产生的时机、关闭问题报告的方法以及与构型控制活动的关系等",
+      "labelEn": "Problem reports (PR), including: the content and identification rules of PR of software product, the timing of PR, the method of closing PR, the relationship between PR and configuration control activity, etc.",
+      "sourceMarked": false,
+      "sourceRecordNos": [
+        83,
+        84
+      ]
+    },
+    {
+      "propertyId": "CMP-REQ-0037",
+      "groupId": "CMP-G05",
+      "sortOrder": 37,
+      "labelZh": "软件构型管理过程之间的转换准则",
+      "labelEn": "Transition criteria between software CM processes",
+      "sourceMarked": false,
+      "sourceRecordNos": [
+        85,
+        86
+      ]
+    },
+    {
+      "propertyId": "CMP-REQ-0038",
+      "groupId": "CMP-G05",
+      "sortOrder": 38,
+      "labelZh": "软件库控制的相关要求和流程等",
+      "labelEn": "The requirements and procedures of Software library control.",
+      "sourceMarked": false,
+      "sourceRecordNos": [
+        87,
+        88
+      ]
+    },
+    {
+      "propertyId": "CMP-REQ-0039",
+      "groupId": "CMP-G05",
+      "sortOrder": 39,
+      "labelZh": "软件加载控制的相关要求和程序",
+      "labelEn": "The requirements and procedure of Software load control",
+      "sourceMarked": false,
+      "sourceRecordNos": [
+        89,
+        90
+      ]
+    },
+    {
+      "propertyId": "CMP-REQ-0040",
+      "groupId": "CMP-G05",
+      "sortOrder": 40,
+      "labelZh": "软件全生命周期环境控制的相关要求和程序",
+      "labelEn": "The requirements and procedure of Software life cycle environment control.",
+      "sourceMarked": false,
+      "sourceRecordNos": [
+        91,
+        92
+      ]
+    },
+    {
+      "propertyId": "CMP-REQ-0041",
+      "groupId": "CMP-G05",
+      "sortOrder": 41,
+      "labelZh": "软件全生命周期CC1和CC2资料控制的相关要求和程序",
+      "labelEn": "The requirements and procedure of Software life cycle CC1 and CC2 data control",
+      "sourceMarked": false,
+      "sourceRecordNos": [
+        93,
+        94
+      ]
+    },
+    {
+      "propertyId": "CMP-REQ-0042",
+      "groupId": "CMP-G06",
+      "sortOrder": 42,
+      "labelZh": "对各类构型文件的收集、记录、发放和归档的方法",
+      "labelEn": "The process for collecting, recording, distribution and archiving the data that are necessary for producing configuration status accounting records",
+      "sourceMarked": false,
+      "sourceRecordNos": [
+        97,
+        98
+      ]
+    },
+    {
+      "propertyId": "CMP-REQ-0043",
+      "groupId": "CMP-G06",
+      "sortOrder": 43,
+      "labelZh": "对各类数据的查询、检索和追溯的方法",
+      "labelEn": "The process for querying, retrieval and tracing the data that are necessary for producing configuration status accounting records",
+      "sourceMarked": false,
+      "sourceRecordNos": [
+        99,
+        100
+      ]
+    },
+    {
+      "propertyId": "CMP-REQ-0044",
+      "groupId": "CMP-G06",
+      "sortOrder": 44,
+      "labelZh": "构型管理类问题记录、处理的程序",
+      "labelEn": "The procedures of recording and processing for configuration management problems",
+      "sourceMarked": false,
+      "sourceRecordNos": [
+        101,
+        102
+      ]
+    },
+    {
+      "propertyId": "CMP-REQ-0045",
+      "groupId": "CMP-G06",
+      "sortOrder": 45,
+      "labelZh": "构型管理平台或者工具的介绍",
+      "labelEn": "The introduction of CM platform or tools",
+      "sourceMarked": false,
+      "sourceRecordNos": [
+        103,
+        104
+      ]
+    },
+    {
+      "propertyId": "CMP-REQ-0046",
+      "groupId": "CMP-G07",
+      "sortOrder": 46,
+      "labelZh": "功能构型审核的主要活动以及计划",
+      "labelEn": "Functional Configuration Audit activities and plan",
+      "sourceMarked": false,
+      "sourceRecordNos": [
+        109
+      ]
+    },
+    {
+      "propertyId": "CMP-REQ-0047",
+      "groupId": "CMP-G07",
+      "sortOrder": 47,
+      "labelZh": "物理构型审核的主要活动以及计划",
+      "labelEn": "Physical Configuration Audit activities and plan",
+      "sourceMarked": false,
+      "sourceRecordNos": [
+        110
+      ]
+    },
+    {
+      "propertyId": "CMP-REQ-0048",
+      "groupId": "CMP-G07",
+      "sortOrder": 48,
+      "labelZh": "构型审核的程序和周期",
+      "labelEn": "The Configuration Audit procedure and periods",
+      "sourceMarked": false,
+      "sourceRecordNos": [
+        111,
+        112
+      ]
+    },
+    {
+      "propertyId": "CMP-REQ-0049",
+      "groupId": "CMP-G09",
+      "sortOrder": 49,
+      "labelZh": "次级供应商的名称和提供的产品清单",
+      "labelEn": "The name of sub-supplier(s) and the products provided.",
+      "sourceMarked": false,
+      "sourceRecordNos": [
+        117,
+        118
+      ]
+    },
+    {
+      "propertyId": "CMP-REQ-0050",
+      "groupId": "CMP-G09",
+      "sortOrder": 50,
+      "labelZh": "次级供应商提交的产品的件号是否转化为供应商的件号（需要明确给出结论），如转化，给出对应关系；如不转化，需详细介绍次级供应商包括件号在内的产品标识规则；",
+      "labelEn": "For product from sub-tier supplier(s), whether an new part number according to the suppliers identification rules will be given should be clearly stated here. If yes, the comparison relationship should be shown here. If not, the identification rules of products from sub-tier supplier(s) should be stated here in detail.",
+      "sourceMarked": false,
+      "sourceRecordNos": [
+        119,
+        120
+      ]
+    },
+    {
+      "propertyId": "CMP-REQ-0051",
+      "groupId": "CMP-G09",
+      "sortOrder": 51,
+      "labelZh": "次级供应商提交的图纸/数模/文件，提交COMAC时是否转化为供应商的编号（需要明确给出结论），如转化，给出对应关系；如不转化，需要详细给出次级供应商提交的图纸/数模/文件的编号规则；",
+      "labelEn": "For drawings/3D models/documents from sub-tier supplier(s), whether an new number according to the suppliers identificaton rules will be given should be clearly stated here. If yes, the comparison relationship should be shown here. If not, the identification rules of drawings/3D models/documents from sub-tier supplier(s) should be stated here in detail.",
+      "sourceMarked": false,
+      "sourceRecordNos": [
+        121,
+        122
+      ]
+    },
+    {
+      "propertyId": "CMP-REQ-0052",
+      "groupId": "CMP-G09",
+      "sortOrder": 52,
+      "labelZh": "次级供应商提交的实物发运COMAC时，给出实物上的标记标牌的样式",
+      "labelEn": "The examples of marking and nameplate of the physical products which delivered to COMAC from sub-suppliers.",
+      "sourceMarked": false,
+      "sourceRecordNos": [
+        123,
+        124
+      ]
+    },
+    {
+      "propertyId": "CMP-REQ-0053",
+      "groupId": "CMP-G09",
+      "sortOrder": 53,
+      "labelZh": "描述对次级供应商构型控制规则，包括和子供应商之间的工程更改控制流程图（以附录形式给出）和相关要求、问题报告和偏离超差让步的相关要求和程序等",
+      "labelEn": "The description of configuration control rules of sub-tier supplier(s), including at least the flow chart and requirements of engineering change control, problem report, deviations, waivers, concession",
+      "sourceMarked": true,
+      "sourceRecordNos": [
+        125,
+        126
+      ]
+    },
+    {
+      "propertyId": "CMP-REQ-0054",
+      "groupId": "CMP-G09",
+      "sortOrder": 54,
+      "labelZh": "针对子供应商构型记实和构型审核的相关要求",
+      "labelEn": "The requirements of CSA and CA for sub-tier supplier(s)",
+      "sourceMarked": false,
+      "sourceRecordNos": [
+        127,
+        128
+      ]
+    }
+  ]
+}

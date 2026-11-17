@@ -46,4 +46,11 @@ public interface CmpParseJobMapper
     int updateSyncUnknown(@Param("cmpJobId") String cmpJobId,
                           @Param("errorCode") String errorCode,
                           @Param("errorMessage") String errorMessage);
+
+    /**
+     * 按保存值的 manifest 摘要定位任务（历史资产回查用）。
+     *
+     * 只接受服务端保存的 SHA-256（不是前端传入），用于精确回到该版本 resultRef。
+     */
+    CmpParseJob selectByManifestSha(@Param("manifestSha256") String manifestSha256);
 }

@@ -57,4 +57,18 @@
         order by version_no desc
     </select>
 
+
+    <!-- 历史精确版本（按主键）；documentId 全等在服务层核对 -->
+    <select id="selectById" resultMap="CmpPropertyValueResult">
+        <include refid="selectColumns"/>
+        where id = #{id}
+    </select>
+
+    <!-- 概览：按文档一次取出全部版本行，供 54 项汇总 -->
+    <select id="selectVersionsByDocumentId" resultMap="CmpPropertyValueResult">
+        <include refid="selectColumns"/>
+        where document_id = #{documentId}
+        order by property_id, version_no desc
+    </select>
+
 </mapper>

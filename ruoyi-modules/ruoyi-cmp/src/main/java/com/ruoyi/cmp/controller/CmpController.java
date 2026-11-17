@@ -8,12 +8,14 @@ import com.ruoyi.cmp.dto.ParseJobCreateRequest;
 import com.ruoyi.cmp.dto.ParseJobView;
 import com.ruoyi.cmp.dto.PropertyValueRequest;
 import com.ruoyi.cmp.dto.PropertyValueView;
+import com.ruoyi.cmp.dto.ResultIdentity;
 import com.ruoyi.cmp.dto.StructureResponse;
 import com.ruoyi.cmp.mapper.CmpDocumentMapper;
 import com.ruoyi.cmp.service.CmpAssetService;
 import com.ruoyi.cmp.service.CmpException;
 import com.ruoyi.cmp.service.CmpParseJobService;
 import com.ruoyi.cmp.service.CmpPropertyValueService;
+import com.ruoyi.cmp.service.CmpRequirementOverviewService;
 import com.ruoyi.cmp.service.CmpQueryService;
 import com.ruoyi.cmp.service.CmpResultService;
 import com.ruoyi.cmp.service.CmpUploadService;
@@ -54,11 +56,13 @@ public class CmpController
     private final CmpResultService resultService;
     private final CmpPropertyValueService propertyValueService;
     private final CmpAssetService assetService;
+    private final CmpRequirementOverviewService requirementOverviewService;
     private final CmpDocumentMapper documentMapper;
 
     public CmpController(CmpUploadService uploadService, CmpParseJobService parseJobService,
                          CmpQueryService queryService, CmpResultService resultService,
                          CmpPropertyValueService propertyValueService, CmpAssetService assetService,
+                         CmpRequirementOverviewService requirementOverviewService,
                          CmpDocumentMapper documentMapper)
     {
         this.uploadService = uploadService;
@@ -67,6 +71,7 @@ public class CmpController
         this.resultService = resultService;
         this.propertyValueService = propertyValueService;
         this.assetService = assetService;
+        this.requirementOverviewService = requirementOverviewService;
         this.documentMapper = documentMapper;
     }
 
@@ -154,12 +159,19 @@ public class CmpController
     public R<?> structure(@PathVariable("documentId") String documentId) throws CmpException
     {
         CmpResultService.VerifiedResult verified = resultService.requireVerified(documentId);
+        // §5：返回服务端核验的结果身份，前端保存时原样带回
+        ResultIdentity identity = new ResultIdentity();
+        identity.setJobId(verified.getJob().getResultRefJobId());
+        identity.setAttemptNo(verified.getJob().getResultRefAttemptNo());
+        identity.setManifestSha256(verified.getJob().getResultManifestSha256());
+        identity.setCmpJobId(verified.getJob().getCmpJobId());
         StructureResponse response = new StructureResponse(
                 verified.getStructure(),
                 new StructureResponse.ManifestRef(
                         verified.getJob().getResultManifestKey(),
                         verified.getJob().getResultManifestSha256()),
-                verified.getStructure().path("warnings"));
+                verified.getStructure().path("warnings"),
+                identity);
         return R.ok(response);
     }
 
@@ -191,6 +203,68 @@ public class CmpController
                     "bytes " + file.getRangeStart() + "-" + file.getRangeEnd() + "/" + file.getTotalSize());
         }
         headers.setContentType(MediaType.parseMediaType(CmpAssetService.contentTypeByKey(".pdf")));
+        headers.setContentLength(file.getBody().length);
+        return ResponseEntity.status(file.getHttpStatus()).headers(headers).body(file.getBody());
+    }
+
+    // ---------------- 正式条目目录 / 概览 / 历史（TASK-CMP-ITEMS-01 §7） ----------------
+
+    /** 目录：版本、来源摘要、9 类 54 项；不含文档业务对象 ID */
+    @GetMapping("/requirement-catalog")
+    public R<?> requirementCatalog() throws CmpException
+    {
+        return R.ok(requirementOverviewService.catalog());
+    }
+
+    /** 文档概览：一次返回 54 项最新值摘要、状态、当前结果身份与 N/54 */
+    @GetMapping("/documents/{documentId}/requirement-values")
+    public R<?> requirementValues(@PathVariable("documentId") String documentId) throws CmpException
+    {
+        return R.ok(requirementOverviewService.overview(documentId));
+    }
+
+    /** 精确版本（含 v1 只读兼容）；行内 documentId 必须与路由全等 */
+    @GetMapping("/documents/{documentId}/property-values/{valueId}")
+    public R<?> exactPropertyValue(@PathVariable("documentId") String documentId,
+                                   @PathVariable("valueId") Long valueId) throws CmpException
+    {
+        return R.ok(requirementOverviewService.exactValue(documentId, valueId));
+    }
+
+    /**
+     * 预览同版本资产（复核 P1-2(3)）：必须携带预览响应里的 resultIdentity。
+     * 缺参或身份不再是当前可定位结果时明确拒绝，不回落到最新资产。
+     */
+    @GetMapping("/documents/{documentId}/result-assets/{assetId}")
+    public ResponseEntity<byte[]> resultAsset(@PathVariable("documentId") String documentId,
+                                              @PathVariable("assetId") String assetId,
+                                              @RequestParam("jobId") String jobId,
+                                              @RequestParam("attemptNo") Integer attemptNo,
+                                              @RequestParam("manifestSha256") String manifestSha256)
+            throws CmpException
+    {
+        CmpAssetService.FileBytes file =
+                assetService.assetOfIdentity(documentId, jobId, attemptNo, manifestSha256, assetId);
+        HttpHeaders headers = new HttpHeaders();
+        headers.setCacheControl("no-store");
+        headers.setContentType(MediaType.parseMediaType(
+                CmpAssetService.contentTypeByKey(assetId.toLowerCase())));
+        headers.setContentLength(file.getBody().length);
+        return ResponseEntity.status(file.getHttpStatus()).headers(headers).body(file.getBody());
+    }
+
+    /** 历史资产：只读该保存值对应版本的受控资产（不接受任意桶/键） */
+    @GetMapping("/documents/{documentId}/property-values/{valueId}/assets/{assetId}")
+    public ResponseEntity<byte[]> historyAsset(@PathVariable("documentId") String documentId,
+                                               @PathVariable("valueId") Long valueId,
+                                               @PathVariable("assetId") String assetId)
+            throws CmpException
+    {
+        CmpAssetService.FileBytes file = assetService.assetOfValue(documentId, valueId, assetId);
+        HttpHeaders headers = new HttpHeaders();
+        headers.setCacheControl("no-store");
+        headers.setContentType(MediaType.parseMediaType(
+                CmpAssetService.contentTypeByKey(assetId.toLowerCase())));
         headers.setContentLength(file.getBody().length);
         return ResponseEntity.status(file.getHttpStatus()).headers(headers).body(file.getBody());
     }
