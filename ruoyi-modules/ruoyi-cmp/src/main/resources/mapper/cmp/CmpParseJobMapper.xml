@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ruoyi.cmp.mapper.CmpParseJobMapper">
+
+    <resultMap type="com.ruoyi.cmp.domain.CmpParseJob" id="CmpParseJobResult">
+        <id     property="id"                    column="id"/>
+        <result property="cmpJobId"              column="cmp_job_id"/>
+        <result property="documentId"            column="document_id"/>
+        <result property="parseOptionsJson"      column="parse_options_json"/>
+        <result property="optionsSha256"         column="options_sha256"/>
+        <result property="idempotencyKey"        column="idempotency_key"/>
+        <result property="pythonJobId"           column="python_job_id"/>
+        <result property="nativeState"           column="native_state"/>
+        <result property="syncState"             column="sync_state"/>
+        <result property="resultManifestKey"     column="result_manifest_key"/>
+        <result property="resultManifestSha256"  column="result_manifest_sha256"/>
+        <result property="resultRefJobId"        column="result_ref_job_id"/>
+        <result property="resultRefAttemptNo"    column="result_ref_attempt_no"/>
+        <result property="errorCode"             column="error_code"/>
+        <result property="errorMessage"          column="error_message"/>
+        <result property="createdAt"             column="created_at"/>
+        <result property="updatedAt"             column="updated_at"/>
+    </resultMap>
+
+    <sql id="selectColumns">
+        select id, cmp_job_id, document_id, parse_options_json, options_sha256, idempotency_key,
+               python_job_id, native_state, sync_state, result_manifest_key, result_manifest_sha256,
+               result_ref_job_id, result_ref_attempt_no, error_code, error_message, created_at, updated_at
+        from cmp_parse_job
+    </sql>
+
+    <insert id="insert" parameterType="com.ruoyi.cmp.domain.CmpParseJob" useGeneratedKeys="true" keyProperty="id">
+        insert into cmp_parse_job (cmp_job_id, document_id, parse_options_json, options_sha256, idempotency_key,
+                                   python_job_id, native_state, sync_state, result_manifest_key,
+                                   result_manifest_sha256, result_ref_job_id, result_ref_attempt_no,
+                                   error_code, error_message, created_at, updated_at)
+        values (#{cmpJobId}, #{documentId}, #{parseOptionsJson}, #{optionsSha256}, #{idempotencyKey},
+                #{pythonJobId}, #{nativeState}, #{syncState}, #{resultManifestKey},
+                #{resultManifestSha256}, #{resultRefJobId}, #{resultRefAttemptNo},
+                #{errorCode}, #{errorMessage}, #{createdAt}, #{updatedAt})
+    </insert>
+
+    <select id="selectByIdempotencyKey" resultMap="CmpParseJobResult">
+        <include refid="selectColumns"/>
+        where idempotency_key = #{idempotencyKey}
+    </select>
+
+    <select id="selectByCmpJobId" resultMap="CmpParseJobResult">
+        <include refid="selectColumns"/>
+        where cmp_job_id = #{cmpJobId}
+    </select>
+
+    <select id="selectLatestByDocumentId" resultMap="CmpParseJobResult">
+        <include refid="selectColumns"/>
+        where document_id = #{documentId}
+        order by created_at desc, id desc
+        limit 1
+    </select>
+
+    <select id="selectByPythonJobId" resultMap="CmpParseJobResult">
+        <include refid="selectColumns"/>
+        where python_job_id = #{pythonJobId}
+        order by created_at desc, id desc
+        limit 1
+    </select>
+
+    <update id="updateSyncResult" parameterType="com.ruoyi.cmp.domain.CmpParseJob">
+        update cmp_parse_job
+        set python_job_id = #{pythonJobId},
+            native_state = #{nativeState},
+            sync_state = #{syncState},
+            result_manifest_key = #{resultManifestKey},
+            result_manifest_sha256 = #{resultManifestSha256},
+            result_ref_job_id = #{resultRefJobId},
+            result_ref_attempt_no = #{resultRefAttemptNo},
+            error_code = #{errorCode},
+            error_message = #{errorMessage},
+            updated_at = #{updatedAt}
+        where cmp_job_id = #{cmpJobId}
+    </update>
+
+    <!-- R2 修复：不得以"曾经同步成功"证明"本次调用成功"。
+         已 SYNCED 的任务在后续查询/取消遇到传输失败时，必须如实把本次同步结果记为
+         UNKNOWN（保留最后已知 native_state 供页面展示），否则页面会显示过期的
+         RUNNING/SUCCEEDED 事实。因此移除原先的 `and sync_state != 'SYNCED'` 过滤。 -->
+    <update id="updateSyncUnknown">
+        update cmp_parse_job
+        set sync_state = 'UNKNOWN',
+            error_code = #{errorCode},
+            error_message = #{errorMessage},
+            updated_at = now()
+        where cmp_job_id = #{cmpJobId}
+    </update>
+
+</mapper>

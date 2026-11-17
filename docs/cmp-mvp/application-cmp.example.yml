@@ -1,0 +1,41 @@
+# =====================================================================
+# ruoyi-cmp Nacos 配置示例（ruoyi-cmp-dev.yml 形态）
+# 【只读示例】无任何口令值；凭据仅写环境变量名，由部署侧注入。
+# 真实配置经 Nacos 下发；本地默认值见 ruoyi-cmp/src/main/resources/bootstrap.yml。
+# =====================================================================
+
+# CMP 业务配置
+cmp:
+  python:
+    # Python pdf-parser 内部接口基址（仅服务端调用，不对前端暴露）
+    base-url: ${CMP_PYTHON_BASE_URL:http://127.0.0.1:8100}
+    connect-timeout-ms: 2000
+    read-timeout-ms: 10000
+  buckets:
+    source: ${CMP_SOURCE_BUCKET:cmp-source}
+    structure: ${CMP_STRUCTURE_BUCKET:cmp-structured}
+    assets: ${CMP_ASSETS_BUCKET:cmp-assets}
+  storage:
+    # local=开发回环（写本地目录）；minio=S3 兼容对象存储
+    backend: ${CMP_STORAGE_BACKEND:local}
+    local:
+      root: ${CMP_LOCAL_STORAGE_ROOT:G:/temp/cmp-mvp/storage}
+    minio:
+      endpoint: ${CMP_MINIO_ENDPOINT:}
+      secure: false
+      # 仅环境变量“名”：CMP_MINIO_AK / CMP_MINIO_SK；缺省且 backend=minio 时启动拒绝
+      access-key-env: CMP_MINIO_AK
+      secret-key-env: CMP_MINIO_SK
+  upload:
+    max-bytes: 20971520          # 20 MiB，超出 413 UPLOAD_TOO_LARGE
+  result:
+    max-manifest-bytes: 4194304  # 4 MiB 有界读取
+    max-structure-bytes: 16777216
+    max-asset-bytes: 8388608
+
+# 上传大小（与 cmp.upload.max-bytes 对齐；服务端业务层另强制校验）
+spring:
+  servlet:
+    multipart:
+      max-file-size: 20MB
+      max-request-size: 25MB

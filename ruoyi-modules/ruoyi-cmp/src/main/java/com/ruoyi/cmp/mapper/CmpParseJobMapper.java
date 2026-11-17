@@ -1,0 +1,49 @@
+package com.ruoyi.cmp.mapper;
+
+import com.ruoyi.cmp.domain.CmpParseJob;
+import org.apache.ibatis.annotations.Param;
+
+/**
+ * CMP 解析任务 Mapper
+ *
+ * @author ruoyi
+ */
+public interface CmpParseJobMapper
+{
+    /**
+     * 新增 CMP 任务记录
+     */
+    int insert(CmpParseJob job);
+
+    /**
+     * 按幂等键查询（同键重放判据）
+     */
+    CmpParseJob selectByIdempotencyKey(@Param("idempotencyKey") String idempotencyKey);
+
+    /**
+     * 按 CMP 任务ID查询
+     */
+    CmpParseJob selectByCmpJobId(@Param("cmpJobId") String cmpJobId);
+
+    /**
+     * 按文档取最新一条任务（A3 latestJob）
+     */
+    CmpParseJob selectLatestByDocumentId(@Param("documentId") String documentId);
+
+    /**
+     * 按 Python jobId 查询（resultId 指定场景）
+     */
+    CmpParseJob selectByPythonJobId(@Param("pythonJobId") String pythonJobId);
+
+    /**
+     * 更新同步结果字段（python 调用成功后）
+     */
+    int updateSyncResult(CmpParseJob job);
+
+    /**
+     * 更新为 UNKNOWN（超时/断网/5xx/协议错误；不改写 native_state）
+     */
+    int updateSyncUnknown(@Param("cmpJobId") String cmpJobId,
+                          @Param("errorCode") String errorCode,
+                          @Param("errorMessage") String errorMessage);
+}

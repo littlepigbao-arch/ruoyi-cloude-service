@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ruoyi.cmp.mapper.CmpPropertyValueMapper">
+
+    <resultMap type="com.ruoyi.cmp.domain.CmpPropertyValue" id="CmpPropertyValueResult">
+        <id     property="id"                  column="id"/>
+        <result property="businessObjectId"    column="business_object_id"/>
+        <result property="propertyId"          column="property_id"/>
+        <result property="documentId"          column="document_id"/>
+        <result property="resultRefJobId"      column="result_ref_job_id"/>
+        <result property="resultRefAttemptNo"  column="result_ref_attempt_no"/>
+        <result property="manifestSha256"      column="manifest_sha256"/>
+        <result property="sectionIdsJson"      column="section_ids_json"/>
+        <result property="includeDescendants"  column="include_descendants"/>
+        <result property="valueJson"           column="value_json"/>
+        <result property="valueSha256"        column="value_sha256"/>
+        <result property="versionNo"           column="version_no"/>
+        <result property="createdAt"           column="created_at"/>
+    </resultMap>
+
+    <sql id="selectColumns">
+        select id, business_object_id, property_id, document_id, result_ref_job_id, result_ref_attempt_no,
+               manifest_sha256, section_ids_json, include_descendants, value_json, value_sha256,
+               version_no, created_at
+        from cmp_property_value
+    </sql>
+
+    <insert id="insert" parameterType="com.ruoyi.cmp.domain.CmpPropertyValue" useGeneratedKeys="true" keyProperty="id">
+        insert into cmp_property_value (business_object_id, property_id, document_id,
+                                        result_ref_job_id, result_ref_attempt_no, manifest_sha256,
+                                        section_ids_json, include_descendants, value_json, value_sha256,
+                                        version_no, created_at)
+        values (#{businessObjectId}, #{propertyId}, #{documentId},
+                #{resultRefJobId}, #{resultRefAttemptNo}, #{manifestSha256},
+                #{sectionIdsJson}, #{includeDescendants}, #{valueJson}, #{valueSha256},
+                #{versionNo}, #{createdAt})
+    </insert>
+
+    <select id="selectMaxVersion" resultType="int">
+        select coalesce(max(version_no), 0)
+        from cmp_property_value
+        where business_object_id = #{businessObjectId}
+          and property_id = #{propertyId}
+    </select>
+
+    <select id="selectByVersion" resultMap="CmpPropertyValueResult">
+        <include refid="selectColumns"/>
+        where business_object_id = #{businessObjectId}
+          and property_id = #{propertyId}
+          and version_no = #{versionNo}
+    </select>
+
+    <select id="selectVersions" resultMap="CmpPropertyValueResult">
+        <include refid="selectColumns"/>
+        where business_object_id = #{businessObjectId}
+          and property_id = #{propertyId}
+        order by version_no desc
+    </select>
+
+</mapper>

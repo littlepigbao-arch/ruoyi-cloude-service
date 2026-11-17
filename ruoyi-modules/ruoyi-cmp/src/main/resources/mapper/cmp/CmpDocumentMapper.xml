@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ruoyi.cmp.mapper.CmpDocumentMapper">
+
+    <resultMap type="com.ruoyi.cmp.domain.CmpDocument" id="CmpDocumentResult">
+        <id     property="id"              column="id"/>
+        <result property="documentId"      column="document_id"/>
+        <result property="displayName"     column="display_name"/>
+        <result property="sourceBucket"    column="source_bucket"/>
+        <result property="sourceObjectKey" column="source_object_key"/>
+        <result property="sizeBytes"       column="size_bytes"/>
+        <result property="sha256"          column="sha256"/>
+        <result property="uploadStatus"    column="upload_status"/>
+        <result property="createdAt"       column="created_at"/>
+    </resultMap>
+
+    <sql id="selectColumns">
+        select id, document_id, display_name, source_bucket, source_object_key,
+               size_bytes, sha256, upload_status, created_at
+        from cmp_document
+    </sql>
+
+    <insert id="insert" parameterType="com.ruoyi.cmp.domain.CmpDocument" useGeneratedKeys="true" keyProperty="id">
+        insert into cmp_document (document_id, display_name, source_bucket, source_object_key,
+                                  size_bytes, sha256, upload_status, created_at)
+        values (#{documentId}, #{displayName}, #{sourceBucket}, #{sourceObjectKey},
+                #{sizeBytes}, #{sha256}, #{uploadStatus}, #{createdAt})
+    </insert>
+
+    <select id="selectByDocumentId" resultMap="CmpDocumentResult">
+        <include refid="selectColumns"/>
+        where document_id = #{documentId}
+    </select>
+
+    <select id="selectPage" resultMap="CmpDocumentResult">
+        <include refid="selectColumns"/>
+        order by created_at desc, id desc
+        limit #{limit} offset #{offset}
+    </select>
+
+    <select id="countAll" resultType="long">
+        select count(1) from cmp_document
+    </select>
+
+</mapper>

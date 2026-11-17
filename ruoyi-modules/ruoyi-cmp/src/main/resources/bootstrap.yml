@@ -1,0 +1,67 @@
+# Tomcat
+server:
+  port: 9302
+
+# Spring
+spring:
+  application:
+    # 应用名称
+    name: ruoyi-cmp
+  profiles:
+    # 环境配置
+    active: dev
+  servlet:
+    multipart:
+      # 与 cmp.upload.max-bytes 保持一致；服务端另在业务层强制校验
+      max-file-size: 20MB
+      max-request-size: 25MB
+  cloud:
+    nacos:
+      discovery:
+        # 服务注册地址（外部化注入；离线构建不连接）
+        server-addr: ${CMP_NACOS_SERVER_ADDR:127.0.0.1:8848}
+        # 鉴权凭据（Nacos 开启鉴权时必填；外部化注入，不写默认口令）
+        username: ${CMP_NACOS_USERNAME:}
+        password: ${CMP_NACOS_PASSWORD:}
+      config:
+        # 配置中心地址（外部化注入；离线构建不连接）
+        server-addr: ${CMP_NACOS_SERVER_ADDR:127.0.0.1:8848}
+        username: ${CMP_NACOS_USERNAME:}
+        password: ${CMP_NACOS_PASSWORD:}
+        # 配置文件格式
+        file-extension: yml
+        # 共享配置
+        shared-configs:
+          - application-${spring.profiles.active}.${spring.cloud.nacos.config.file-extension}
+
+# MyBatis：CMP 模块自身的 Mapper XML 位于 classpath:mapper/cmp/
+# （缺此配置时启动正常，但首次查询报 "Invalid bound statement (not found)"）
+mybatis:
+  mapper-locations: classpath*:mapper/cmp/*.xml
+  type-aliases-package: com.ruoyi.cmp.domain
+
+# CMP 业务配置（本地默认值；联调时由 Nacos ruoyi-cmp-dev.yml 覆盖）
+cmp:
+  python:
+    base-url: ${CMP_PYTHON_BASE_URL:http://127.0.0.1:8100}
+    connect-timeout-ms: 2000
+    read-timeout-ms: 10000
+  buckets:
+    source: ${CMP_SOURCE_BUCKET:cmp-source}
+    structure: ${CMP_STRUCTURE_BUCKET:cmp-structured}
+    assets: ${CMP_ASSETS_BUCKET:cmp-assets}
+  storage:
+    backend: ${CMP_STORAGE_BACKEND:local}
+    local:
+      root: ${CMP_LOCAL_STORAGE_ROOT:G:/temp/cmp-mvp/storage}
+    minio:
+      endpoint: ${CMP_MINIO_ENDPOINT:}
+      secure: false
+      access-key-env: CMP_MINIO_AK
+      secret-key-env: CMP_MINIO_SK
+  upload:
+    max-bytes: 20971520
+  result:
+    max-manifest-bytes: 4194304
+    max-structure-bytes: 16777216
+    max-asset-bytes: 8388608

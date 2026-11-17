@@ -1,0 +1,14 @@
+# =====================================================================
+# CMP 网关路由片段（待现场批准后由网关维护方合入；本批不配 Nacos、不验证）
+# 目标：浏览器 /cmp/v1/** → StripPrefix=1 → ruoyi-cmp 服务 /v1/**
+# =====================================================================
+spring:
+  cloud:
+    gateway:
+      routes:
+        - id: ruoyi-cmp
+          uri: lb://ruoyi-cmp
+          predicates:
+            - Path=/cmp/**
+          filters:
+            - StripPrefix=1
