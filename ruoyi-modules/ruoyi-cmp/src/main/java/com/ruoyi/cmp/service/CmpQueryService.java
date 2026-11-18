@@ -1,6 +1,7 @@
 package com.ruoyi.cmp.service;
 
 import com.ruoyi.cmp.domain.CmpParseJob;
+import com.ruoyi.cmp.dto.ParseJobStatusView;
 import com.ruoyi.cmp.dto.ParseJobView;
 import com.ruoyi.cmp.mapper.CmpParseJobMapper;
 import com.ruoyi.cmp.python.CmpPythonClient;
@@ -14,6 +15,9 @@ import org.springframework.stereotype.Service;
  * 查询/取消服务（A5/A6）
  *
  * 查询成功返回 ParseJobView 时持久化 native_state；超时/断网/5xx/协议错误 → sync UNKNOWN，不改写 native_state。
+ *
+ * TASK-CMP-STATUS-QUERY-03：新增轻量投影 {@link #getStatus(String)}。默认查询语义**不变**
+ * （仍含完整结果核验）；只有显式 {@code view=status} 才走不读 MinIO 的投影。
  *
  * @author ruoyi
  */
@@ -54,6 +58,46 @@ public class CmpQueryService
             parseJobService.applyUpstreamFailure(job, e);
         }
         return parseJobService.toView(parseJobMapper.selectByCmpJobId(cmpJobId));
+    }
+
+    /**
+     * 轻量状态查询（TASK-CMP-STATUS-QUERY-03 §3.2，{@code view=status}）。
+     *
+     * 与 {@link #get(String)} 的差异**仅在于返回投影**：
+     * <ul>
+     *   <li>沿用同一有界的 Python 状态同步（失败落 UNKNOWN，不改写 native_state）；</li>
+     *   <li>**不**调用 {@code CmpParseJobService.toView} → {@code isResultAvailable}，
+     *       因此不访问 MinIO、不下载 manifest/structure/资产、不计算 SHA；</li>
+     *   <li>返回 {@link ParseJobStatusView}：{@code resultVerification=NOT_CHECKED}，
+     *       {@code resultAvailable=false} 只表示"本次未核验"，不代表不可用或失败。</li>
+     * </ul>
+     * 不新增任何写业务能力：只保留既有"查询同步数据库状态"行为。
+     */
+    public ParseJobStatusView getStatus(String cmpJobId) throws CmpException
+    {
+        CmpParseJob job = requireJob(cmpJobId);
+        boolean synced = false;
+        CmpPythonException syncError = null;
+        if (job.getPythonJobId() != null)
+        {
+            try
+            {
+                PythonJobView view = pythonClient.getParseJob(job.getPythonJobId());
+                parseJobService.applySuccess(job, view);
+                synced = true;
+            }
+            catch (CmpPythonException e)
+            {
+                parseJobService.applyUpstreamFailure(job, e);
+                syncError = e;
+            }
+        }
+        CmpParseJob fresh = parseJobMapper.selectByCmpJobId(cmpJobId);
+        if (fresh == null)
+        {
+            throw CmpException.notFound("PARSE_JOB_NOT_FOUND", "CMP 任务不存在");
+        }
+        return parseJobService.toStatusView(fresh, synced, syncError);
     }
 
     /**

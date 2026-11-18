@@ -138,11 +138,53 @@ public class CmpController
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(R.ok(view));
     }
 
-    /** A5 任务查询 */
+    /** 轻量状态投影标识（TASK-CMP-STATUS-QUERY-03 §3.2） */
+    public static final String VIEW_STATUS = "status";
+
+    /** 完整查询标识（缺省等价） */
+    public static final String VIEW_FULL = "full";
+
+    /**
+     * A5 任务查询。
+     *
+     * <ul>
+     *   <li>缺省 / {@code view=full}：既有完整契约（含完整结果核验），语义不变；</li>
+     *   <li>{@code view=status}：轻量状态投影，不读 MinIO、不做结果核验；</li>
+     *   <li>其他值：受控拒绝（400 INVALID_VIEW），绝不静默落到另一端。</li>
+     * </ul>
+     * 两种模式都只读：不创建/取消/重试任务，不写业务结果。
+     */
     @GetMapping("/parse-jobs/{cmpJobId}")
-    public R<?> getParseJob(@PathVariable("cmpJobId") String cmpJobId) throws CmpException
+    public R<?> getParseJob(@PathVariable("cmpJobId") String cmpJobId,
+                            @RequestParam(value = "view", required = false) String view) throws CmpException
     {
+        if (VIEW_STATUS.equals(normalizeView(view)))
+        {
+            return R.ok(queryService.getStatus(cmpJobId));
+        }
         return R.ok(queryService.get(cmpJobId));
+    }
+
+    /**
+     * view 参数规范化：null/空白 → full；full/status 原样；其他 → 400 INVALID_VIEW。
+     * 不做"猜测式"归一（如 sta/fullx 一律拒绝），避免前端拼错时悄悄落到昂贵或廉价的另一端。
+     */
+    public static String normalizeView(String view) throws CmpException
+    {
+        if (view == null)
+        {
+            return VIEW_FULL;
+        }
+        String trimmed = view.trim();
+        if (trimmed.isEmpty())
+        {
+            return VIEW_FULL;
+        }
+        if (VIEW_FULL.equals(trimmed) || VIEW_STATUS.equals(trimmed))
+        {
+            return trimmed;
+        }
+        throw CmpException.badRequest("INVALID_VIEW", "view 仅支持 full 或 status");
     }
 
     /** A6 任务取消 */

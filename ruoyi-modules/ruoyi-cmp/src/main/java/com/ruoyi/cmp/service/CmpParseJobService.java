@@ -5,6 +5,7 @@ import com.ruoyi.cmp.config.CmpProperties;
 import com.ruoyi.cmp.domain.CmpDocument;
 import com.ruoyi.cmp.domain.CmpParseJob;
 import com.ruoyi.cmp.dto.ParseJobCreateRequest;
+import com.ruoyi.cmp.dto.ParseJobStatusView;
 import com.ruoyi.cmp.dto.ParseJobView;
 import com.ruoyi.cmp.mapper.CmpDocumentMapper;
 import com.ruoyi.cmp.mapper.CmpParseJobMapper;
@@ -295,6 +296,49 @@ public class CmpParseJobService
         view.setCreatedAt(IsoTime.format(job.getCreatedAt()));
         view.setUpdatedAt(IsoTime.format(job.getUpdatedAt()));
         view.setResultAvailable(resultService.isResultAvailable(job));
+        return view;
+    }
+
+    /**
+     * 轻量状态投影（TASK-CMP-STATUS-QUERY-03 §3.2）。
+     *
+     * **绝不**调用 {@code resultService} 的任何方法：不触发 isResultAvailable / requireVerified，
+     * 不读 MinIO、不算 SHA。{@code resultVerification} 固定 NOT_CHECKED，
+     * {@code resultAvailable} 固定 false（= 未核验，而非不可用）。
+     *
+     * @param synced    本次是否成功从 Python 同步到状态
+     * @param syncError 同步失败原因（可为 null）；仅用于诊断字段，不落库
+     */
+    public ParseJobStatusView toStatusView(CmpParseJob job, boolean synced, CmpPythonException syncError)
+    {
+        ParseJobStatusView view = new ParseJobStatusView();
+        view.setCmpJobId(job.getCmpJobId());
+        view.setDocumentId(job.getDocumentId());
+        view.setIdempotencyKey(job.getIdempotencyKey());
+        view.setPythonJobId(job.getPythonJobId());
+        view.setNativeState(job.getNativeState());
+        view.setSyncState(job.getSyncState());
+        if (job.getResultRefJobId() != null && job.getResultRefAttemptNo() != null)
+        {
+            view.setResultRef(new ParseJobStatusView.ResultRef(
+                    job.getResultRefJobId(), job.getResultRefAttemptNo()));
+        }
+        view.setPublishedManifestKey(job.getResultManifestKey());
+        view.setPublishedManifestSha256(job.getResultManifestSha256());
+        view.setErrorCode(job.getErrorCode());
+        view.setErrorMessage(job.getErrorMessage());
+        if (syncError != null)
+        {
+            view.setUpstreamErrorCode(syncError.getErrorCode());
+            view.setUpstreamHttpStatus(syncError.getHttpStatus());
+        }
+        view.setCreatedAt(IsoTime.format(job.getCreatedAt()));
+        view.setUpdatedAt(IsoTime.format(job.getUpdatedAt()));
+        // 最近成功同步时间：本次成功同步则以 updatedAt 为准；失败时（未引入新列，
+        // 不扩写库）返回 null，由前端按"本次同步失败 + 最后已知状态"呈现，不编造时间。
+        view.setLastSyncedAt(synced ? IsoTime.format(job.getUpdatedAt()) : null);
+        view.setResultVerification(ParseJobStatusView.VERIFICATION_NOT_CHECKED);
+        view.setResultAvailable(Boolean.FALSE);
         return view;
     }
 }
