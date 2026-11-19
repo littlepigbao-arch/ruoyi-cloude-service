@@ -3,6 +3,8 @@ package com.ruoyi.cmp.mapper;
 import com.ruoyi.cmp.domain.CmpParseJob;
 import org.apache.ibatis.annotations.Param;
 
+import java.util.List;
+
 /**
  * CMP 解析任务 Mapper
  *
@@ -53,4 +55,12 @@ public interface CmpParseJobMapper
      * 只接受服务端保存的 SHA-256（不是前端传入），用于精确回到该版本 resultRef。
      */
     CmpParseJob selectByManifestSha(@Param("manifestSha256") String manifestSha256);
+
+    /**
+     * 批量取多个文档的**最新一条**任务（TASK-CMP-UX-IMPORT-02 §6.3 列表摘要）。
+     *
+     * 一次 IN 查询完成，禁止在列表循环里逐行调用本方法或含结果核验的 toView，
+     * 避免 N+1 与全资产下载。调用方须限制 documentIds 数量（≤ 每页行数）。
+     */
+    List<CmpParseJob> selectLatestByDocumentIds(@Param("documentIds") List<String> documentIds);
 }

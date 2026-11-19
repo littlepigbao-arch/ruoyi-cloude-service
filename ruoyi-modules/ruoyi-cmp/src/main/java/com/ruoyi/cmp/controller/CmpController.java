@@ -15,6 +15,7 @@ import com.ruoyi.cmp.service.CmpAssetService;
 import com.ruoyi.cmp.service.CmpException;
 import com.ruoyi.cmp.service.CmpParseJobService;
 import com.ruoyi.cmp.service.CmpPropertyValueService;
+import com.ruoyi.cmp.service.CmpRequirementDocumentSummaryService;
 import com.ruoyi.cmp.service.CmpRequirementOverviewService;
 import com.ruoyi.cmp.service.CmpQueryService;
 import com.ruoyi.cmp.service.CmpResultService;
@@ -57,12 +58,14 @@ public class CmpController
     private final CmpPropertyValueService propertyValueService;
     private final CmpAssetService assetService;
     private final CmpRequirementOverviewService requirementOverviewService;
+    private final CmpRequirementDocumentSummaryService documentSummaryService;
     private final CmpDocumentMapper documentMapper;
 
     public CmpController(CmpUploadService uploadService, CmpParseJobService parseJobService,
                          CmpQueryService queryService, CmpResultService resultService,
                          CmpPropertyValueService propertyValueService, CmpAssetService assetService,
                          CmpRequirementOverviewService requirementOverviewService,
+                         CmpRequirementDocumentSummaryService documentSummaryService,
                          CmpDocumentMapper documentMapper)
     {
         this.uploadService = uploadService;
@@ -72,6 +75,7 @@ public class CmpController
         this.propertyValueService = propertyValueService;
         this.assetService = assetService;
         this.requirementOverviewService = requirementOverviewService;
+        this.documentSummaryService = documentSummaryService;
         this.documentMapper = documentMapper;
     }
 
@@ -105,6 +109,9 @@ public class CmpController
         {
             views.add(CmpUploadService.toView(row));
         }
+        // TASK-CMP-UX-IMPORT-02 §6.3：一次批量查询补每行最新任务摘要。
+        // 只读数据库，不逐行调用 Python/MinIO，也不走含全资产核验的 toView。
+        documentSummaryService.attachLatestJobs(views);
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("total", total);
         data.put("rows", views);
@@ -265,6 +272,17 @@ public class CmpController
         return R.ok(requirementOverviewService.overview(documentId));
     }
 
+    /**
+     * 可用内容/占用（TASK-CMP-UX-IMPORT-02 §6.1）：一次返回当前结果身份与已用块/所有者摘要。
+     *
+     * 只读：不创建解析、不保存条目、不改占用。占用只查数据库，不做对象核验。
+     */
+    @GetMapping("/documents/{documentId}/content-usage")
+    public R<?> contentUsage(@PathVariable("documentId") String documentId) throws CmpException
+    {
+        return R.ok(requirementOverviewService.contentUsage(documentId));
+    }
+
     /** 精确版本（含 v1 只读兼容）；行内 documentId 必须与路由全等 */
     @GetMapping("/documents/{documentId}/property-values/{valueId}")
     public R<?> exactPropertyValue(@PathVariable("documentId") String documentId,
@@ -344,12 +362,19 @@ public class CmpController
 
     // ---------------- 统一异常映射 ----------------
 
-    /** 业务异常 → R JSON + 对应 HTTP 状态 */
+    /** 业务异常 → R JSON + 对应 HTTP 状态。
+     *
+     * TASK-CMP-UX-IMPORT-02：占用冲突等异常可携带结构化附加信息（冲突块与所有者），
+     * 放在 data 中供页面定位；msg 仍以机器码前缀开头，前端错误分类逻辑不变。 */
     @org.springframework.web.bind.annotation.ExceptionHandler(CmpException.class)
     public ResponseEntity<R<?>> handleCmpException(CmpException e)
     {
-        return ResponseEntity.status(e.getHttpStatus())
-                .body(R.fail(e.getHttpStatus(), e.getErrorCode() + ": " + e.getMessage()));
+        R<Object> body = R.fail(e.getHttpStatus(), e.getErrorCode() + ": " + e.getMessage());
+        if (e.getData() != null)
+        {
+            body.setData(e.getData());
+        }
+        return ResponseEntity.status(e.getHttpStatus()).body(body);
     }
 
     /** 请求体不可解析等 → 400 */

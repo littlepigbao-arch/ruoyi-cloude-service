@@ -162,6 +162,54 @@ public class FakeCmpParseJobMapper implements CmpParseJobMapper
         return new java.util.ArrayList<>(byId.values());
     }
 
+    /** 批量查询调用次数（验证列表摘要不产生 N+1）。 */
+    public int batchCalls = 0;
+
+    /** 每文档最新一条任务（列表摘要用）：内存版按 created_at 降序取首条。 */
+    @Override
+    public List<CmpParseJob> selectLatestByDocumentIds(@Param("documentIds") List<String> documentIds)
+    {
+        batchCalls++;
+        List<CmpParseJob> out = new ArrayList<>();
+        if (documentIds == null)
+        {
+            return out;
+        }
+        for (String docId : documentIds)
+        {
+            CmpParseJob best = null;
+            for (CmpParseJob job : byId.values())
+            {
+                if (!docId.equals(job.getDocumentId()))
+                {
+                    continue;
+                }
+                if (best == null || isNewer(job, best))
+                {
+                    best = job;
+                }
+            }
+            if (best != null)
+            {
+                out.add(copy(best));
+            }
+        }
+        return out;
+    }
+
+    private static boolean isNewer(CmpParseJob a, CmpParseJob b)
+    {
+        if (a.getCreatedAt() != null && b.getCreatedAt() != null)
+        {
+            int cmp = a.getCreatedAt().compareTo(b.getCreatedAt());
+            if (cmp != 0)
+            {
+                return cmp > 0;
+            }
+        }
+        return a.getId() != null && b.getId() != null && a.getId() > b.getId();
+    }
+
     /** 测试辅助：按 manifest 摘要查任务（历史资产定位）。 */
     @Override
     public CmpParseJob selectByManifestSha(@Param("manifestSha256") String manifestSha256)

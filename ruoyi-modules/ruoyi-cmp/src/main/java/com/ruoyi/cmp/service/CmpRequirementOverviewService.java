@@ -6,6 +6,7 @@ import com.ruoyi.cmp.domain.CmpDocument;
 import com.ruoyi.cmp.domain.CmpParseJob;
 import com.ruoyi.cmp.domain.CmpPropertyValue;
 import com.ruoyi.cmp.dto.PropertyValueView;
+import com.ruoyi.cmp.dto.ResultIdentity;
 import com.ruoyi.cmp.mapper.CmpDocumentMapper;
 import com.ruoyi.cmp.mapper.CmpParseJobMapper;
 import com.ruoyi.cmp.mapper.CmpPropertyValueMapper;
@@ -45,6 +46,23 @@ public class CmpRequirementOverviewService
     private final CmpPropertyValueMapper propertyValueMapper;
     private final CmpRequirementCatalog catalog;
     private final CmpResultService resultService;
+    /** 占用计算（TASK-CMP-UX-IMPORT-02）；无 Spring 时就地新建，只读数据库。 */
+    private CmpRequirementUsageService usageService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setUsageService(CmpRequirementUsageService usageService)
+    {
+        this.usageService = usageService;
+    }
+
+    private CmpRequirementUsageService usage()
+    {
+        if (usageService == null)
+        {
+            usageService = new CmpRequirementUsageService(propertyValueMapper);
+        }
+        return usageService;
+    }
 
     public CmpRequirementOverviewService(CmpDocumentMapper documentMapper,
                                          CmpParseJobMapper parseJobMapper,
@@ -210,6 +228,38 @@ public class CmpRequirementOverviewService
     {
         String json = row.getValueJson();
         return json != null && json.contains("\"cmp-property-value-2\"");
+    }
+
+    /**
+     * 可用内容/占用（GET /documents/{id}/content-usage，TASK-CMP-UX-IMPORT-02 §6.1）。
+     *
+     * 一次返回当前结果身份与已用块/所有者摘要；**只读**——不创建解析、不保存条目、
+     * 不改占用。占用只查数据库，不做对象核验（不触发全资产下载）。
+     */
+    public ObjectNode contentUsage(String documentId) throws CmpException
+    {
+        CmpDocument document = documentMapper.selectByDocumentId(documentId);
+        if (document == null)
+        {
+            throw CmpException.notFound("DOCUMENT_NOT_FOUND", "文档不存在");
+        }
+        ResultIdentity identity = null;
+        try
+        {
+            CmpResultService.VerifiedResult verified = resultService.requireVerified(documentId);
+            identity = new ResultIdentity();
+            identity.setJobId(verified.getJob().getResultRefJobId());
+            identity.setAttemptNo(verified.getJob().getResultRefAttemptNo());
+            identity.setManifestSha256(verified.getJob().getResultManifestSha256());
+            identity.setCmpJobId(verified.getJob().getCmpJobId());
+        }
+        catch (CmpException e)
+        {
+            // 无可用正式结果：占用语义不存在，返回 verifiable=false（前端据此禁用"加入"）
+            log.info("CMP 占用：当前文档无可用正式结果 document={} reason={}", documentId, e.getErrorCode());
+        }
+        CmpRequirementUsageService.Usage usage = usage().computeUsage(documentId, identity);
+        return usage().toResponse(documentId, identity, usage);
     }
 
     /**

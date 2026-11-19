@@ -57,6 +57,16 @@
         limit 1
     </select>
 
+    <!-- 每文档最新一条任务（列表摘要）：一次 IN 查询，避免逐行 N+1 -->
+    <select id="selectLatestByDocumentIds" resultMap="CmpParseJobResult">
+        <include refid="selectColumns"/>
+        where document_id in
+        <foreach collection="documentIds" item="docId" open="(" separator="," close=")">
+            #{docId}
+        </foreach>
+        order by document_id, created_at desc, id desc
+    </select>
+
     <select id="selectByPythonJobId" resultMap="CmpParseJobResult">
         <include refid="selectColumns"/>
         where python_job_id = #{pythonJobId}

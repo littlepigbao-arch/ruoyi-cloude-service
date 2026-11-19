@@ -15,6 +15,13 @@ public class DocumentView
     private String sha256;
     private String uploadStatus;
     private String createdAt;
+    /**
+     * TASK-CMP-UX-IMPORT-02 §7：列表摘要中的最新任务信息（可选）。
+     *
+     * 列表只做**批量只读摘要**，不做全量结果核验，因此 {@code verified} 恒为 false，
+     * 前端必须显示"待核验"，不得仅凭引用字段存在就当作可填充。
+     */
+    private java.util.Map<String, Object> latestJob;
 
     public DocumentView()
     {
@@ -111,5 +118,15 @@ public class DocumentView
     public void setCreatedAt(String createdAt)
     {
         this.createdAt = createdAt;
+    }
+
+    public java.util.Map<String, Object> getLatestJob()
+    {
+        return latestJob;
+    }
+
+    public void setLatestJob(java.util.Map<String, Object> latestJob)
+    {
+        this.latestJob = latestJob;
     }
 }
