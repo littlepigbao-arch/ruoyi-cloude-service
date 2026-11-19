@@ -231,6 +231,7 @@ public class CmpReviewRegressionTest extends TestCase
         storage.seed("cmp-structured", Fixtures.STRUCTURE_KEY, Fixtures.structureBytes());
         // 故意不写资产对象
         CmpAssetService assetService = new CmpAssetService(documentMapper, resultService, storage, props);
+        assetService.setHistoryDependencies(null, parseJobMapper);
         try
         {
             assetService.asset(Fixtures.DOCUMENT_ID, "IM1");
@@ -252,6 +253,7 @@ public class CmpReviewRegressionTest extends TestCase
         drifted[0] = (byte) (drifted[0] ^ 0xFF);   // 同长度、不同字节
         storage.seed("cmp-assets", assetKey(), drifted);
         CmpAssetService assetService = new CmpAssetService(documentMapper, resultService, storage, props);
+        assetService.setHistoryDependencies(null, parseJobMapper);
         try
         {
             assetService.asset(Fixtures.DOCUMENT_ID, "IM1");

@@ -24,9 +24,19 @@ public class HttpCmpPythonClient implements CmpPythonClient
     private final String baseUrl;
     private final int connectTimeoutMs;
     private final int readTimeoutMs;
+    /** 轻量 status 查询专用时限（§5.1）；缺省与既有时限相同以保持向后兼容。 */
+    private final int statusConnectTimeoutMs;
+    private final int statusReadTimeoutMs;
     private final ObjectMapper mapper = new ObjectMapper();
 
     public HttpCmpPythonClient(String baseUrl, int connectTimeoutMs, int readTimeoutMs)
+    {
+        this(baseUrl, connectTimeoutMs, readTimeoutMs, connectTimeoutMs, readTimeoutMs);
+    }
+
+    /** 含轻量 status 专用时限的构造（创建/取消/完整读取仍用 connect/read 两项）。 */
+    public HttpCmpPythonClient(String baseUrl, int connectTimeoutMs, int readTimeoutMs,
+                              int statusConnectTimeoutMs, int statusReadTimeoutMs)
     {
         String trimmed = baseUrl == null ? "" : baseUrl.trim();
         if (trimmed.endsWith("/"))
@@ -36,6 +46,8 @@ public class HttpCmpPythonClient implements CmpPythonClient
         this.baseUrl = trimmed;
         this.connectTimeoutMs = connectTimeoutMs;
         this.readTimeoutMs = readTimeoutMs;
+        this.statusConnectTimeoutMs = statusConnectTimeoutMs > 0 ? statusConnectTimeoutMs : connectTimeoutMs;
+        this.statusReadTimeoutMs = statusReadTimeoutMs > 0 ? statusReadTimeoutMs : readTimeoutMs;
     }
 
     @Override
@@ -49,6 +61,19 @@ public class HttpCmpPythonClient implements CmpPythonClient
     {
         requireToken(jobId, "jobId");
         return exchange("GET", "/internal/v1/pdf/parse-jobs/" + jobId, null, null);
+    }
+
+    /**
+     * 轻量状态查询（§5.1）：沿用同一端点的既有语义，只把**本次调用**的连接/读取时限
+     * 收紧为 {@code statusConnectTimeoutMs} / {@code statusReadTimeoutMs}。
+     * 创建、取消与完整读取仍用构造时的既有时限。
+     */
+    @Override
+    public PythonJobView statusParseJob(String jobId) throws CmpPythonException
+    {
+        requireToken(jobId, "jobId");
+        return exchange("GET", "/internal/v1/pdf/parse-jobs/" + jobId, null, null,
+                statusConnectTimeoutMs, statusReadTimeoutMs);
     }
 
     @Override
@@ -69,13 +94,20 @@ public class HttpCmpPythonClient implements CmpPythonClient
     private PythonJobView exchange(String method, String path, String idempotencyKey, String bodyJson)
             throws CmpPythonException
     {
+        return exchange(method, path, idempotencyKey, bodyJson, connectTimeoutMs, readTimeoutMs);
+    }
+
+    /** 可按调用指定连接/读取时限的版本（轻量状态查询用）。 */
+    private PythonJobView exchange(String method, String path, String idempotencyKey, String bodyJson,
+                                   int connectMs, int readMs) throws CmpPythonException
+    {
         HttpURLConnection conn = null;
         try
         {
             conn = (HttpURLConnection) new URL(baseUrl + path).openConnection();
             conn.setRequestMethod(method);
-            conn.setConnectTimeout(connectTimeoutMs);
-            conn.setReadTimeout(readTimeoutMs);
+            conn.setConnectTimeout(connectMs);
+            conn.setReadTimeout(readMs);
             conn.setDoInput(true);
             if (idempotencyKey != null)
             {

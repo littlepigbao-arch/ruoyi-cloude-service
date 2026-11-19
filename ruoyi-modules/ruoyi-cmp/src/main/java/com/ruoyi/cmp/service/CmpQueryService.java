@@ -26,6 +26,22 @@ public class CmpQueryService
 {
     private static final Logger log = LoggerFactory.getLogger(CmpQueryService.class);
 
+    /**
+     * 任务**终态**集合（TASK-CMP-READ-PERFORMANCE-04 §5.1）。
+     * 以项目真实枚举取值（native_state）为准：Python 侧终态只有这三个。
+     * 终态记录的 status 查询直接投影数据库：不回源 Python、不访问 MinIO。
+     */
+    private static final java.util.Set<String> TERMINAL_STATES =
+            java.util.Collections.unmodifiableSet(new java.util.LinkedHashSet<>(java.util.Arrays.asList(
+                    "SUCCEEDED", "FAILED", "CANCELLED")));
+
+    /** 该任务是否已处于终态（只看已持久化的 native_state）。 */
+    static boolean isTerminal(CmpParseJob job)
+    {
+        return job != null && job.getNativeState() != null
+                && TERMINAL_STATES.contains(job.getNativeState());
+    }
+
     private final CmpParseJobMapper parseJobMapper;
     private final CmpPythonClient pythonClient;
     private final CmpParseJobService parseJobService;
@@ -44,7 +60,10 @@ public class CmpQueryService
     public ParseJobView get(String cmpJobId) throws CmpException
     {
         CmpParseJob job = requireJob(cmpJobId);
-        if (job.getPythonJobId() == null)
+        // 终态短路只作用于**状态同步阶段**（§5.1）：任务已结束就不再回源 Python。
+        // full 的资产完整核验仍然执行（toView → isResultAvailable），
+        // 不能把数据库里的 SUCCEEDED 直接当成"结果可用"。
+        if (job.getPythonJobId() == null || isTerminal(job))
         {
             return parseJobService.toView(job);
         }
@@ -76,13 +95,21 @@ public class CmpQueryService
     public ParseJobStatusView getStatus(String cmpJobId) throws CmpException
     {
         CmpParseJob job = requireJob(cmpJobId);
+        // 终态短路（§5.1）：已结束的任务其状态不会再变，直接读库投影。
+        // 即使该记录遗留 syncState=UNKNOWN 也不回源——那是**历史同步信息**，
+        // 不代表此刻连接失败；且绝不擅自把它改成 SYNCED（不伪造同步成功）。
+        if (isTerminal(job))
+        {
+            return parseJobService.toStatusView(job, false, null);
+        }
         boolean synced = false;
         CmpPythonException syncError = null;
         if (job.getPythonJobId() != null)
         {
             try
             {
-                PythonJobView view = pythonClient.getParseJob(job.getPythonJobId());
+                // 轻量 status 回源使用**独立的有界时限**（§5.1）
+                PythonJobView view = pythonClient.statusParseJob(job.getPythonJobId());
                 parseJobService.applySuccess(job, view);
                 synced = true;
             }

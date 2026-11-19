@@ -60,6 +60,14 @@ public class CmpProperties
         private int connectTimeoutMs = 2000;
         private int readTimeoutMs = 10000;
 
+        /**
+         * **轻量状态查询**专用时限（TASK-CMP-READ-PERFORMANCE-04 §5.1）。
+         * 必须短于前端 CMP 实例的 10 秒轻量查询上限，并留出数据库与返回开销。
+         * 只作用于 {@code view=status} 的 Python 回源；创建/取消/完整读取仍用上面两项。
+         */
+        private int statusConnectTimeoutMs = 1000;
+        private int statusReadTimeoutMs = 3000;
+
         public String getBaseUrl()
         {
             return baseUrl;
@@ -88,6 +96,26 @@ public class CmpProperties
         public void setReadTimeoutMs(int readTimeoutMs)
         {
             this.readTimeoutMs = readTimeoutMs;
+        }
+
+        public int getStatusConnectTimeoutMs()
+        {
+            return statusConnectTimeoutMs;
+        }
+
+        public void setStatusConnectTimeoutMs(int statusConnectTimeoutMs)
+        {
+            this.statusConnectTimeoutMs = statusConnectTimeoutMs;
+        }
+
+        public int getStatusReadTimeoutMs()
+        {
+            return statusReadTimeoutMs;
+        }
+
+        public void setStatusReadTimeoutMs(int statusReadTimeoutMs)
+        {
+            this.statusReadTimeoutMs = statusReadTimeoutMs;
         }
     }
 

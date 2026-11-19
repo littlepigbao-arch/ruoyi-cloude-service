@@ -84,6 +84,8 @@ public class CmpAssetService
     private final CmpResultService resultService;
     private final ObjectStorage storage;
     private final CmpProperties props;
+    /** 目标资产读取证据（§6.1）：只读目标对象，不产生"结果可用"结论。 */
+    private CmpAssetReadContext assetReadContext;
 
     /** 历史版本定位（按 valueId 取行并校验 documentId）。 */
     private CmpRequirementOverviewService overviewService;
@@ -97,6 +99,19 @@ public class CmpAssetService
     {
         this.overviewService = overviewService;
         this.parseJobMapper = parseJobMapper;
+    }
+
+    /**
+     * 目标资产读取证据（§6.1）。构造依赖 parseJobMapper，而它由 setter 注入，
+     * 故延迟到首次使用时构建（单例 Bean，线程安全保证：幂等初始化）。
+     */
+    private synchronized CmpAssetReadContext readContext()
+    {
+        if (assetReadContext == null)
+        {
+            assetReadContext = new CmpAssetReadContext(parseJobMapper, storage, props, resultService);
+        }
+        return assetReadContext;
     }
 
     public CmpAssetService(CmpDocumentMapper documentMapper, CmpResultService resultService,
@@ -117,37 +132,13 @@ public class CmpAssetService
         {
             throw CmpException.notFound("ASSET_NOT_FOUND", "资产不存在");
         }
-        CmpResultService.VerifiedResult verified = resultService.requireVerified(documentId);
-        JsonNode manifest = verified.getManifest();
-
-        JsonNode target = null;
-        for (JsonNode asset : manifest.path("assets"))
-        {
-            if (assetId.equals(asset.path("assetId").asText(null)))
-            {
-                target = asset;
-                break;
-            }
-        }
-        if (target == null)
-        {
-            throw CmpException.notFound("ASSET_NOT_FOUND", "资产不存在: " + assetId);
-        }
-        String bucket = target.path("bucket").asText(props.getBuckets().getAssets());
-        String key = target.path("objectKey").asText(null);
-        try
-        {
-            byte[] bytes = storage.readAll(bucket, key, props.getResult().getMaxAssetBytes());
-            // R3 修复：资产必须实物核验——对象存在、大小与哈希与 manifest 声明一致。
-            // 原先只比较 objectKey 是否在清单中，字节被替换或对象缺失仍会原样返回。
-            resultService.requireAssetMatchesManifest(target, bucket, key, bytes);
-            return new FileBytes(HttpStatus.OK.value(), bytes, bytes.length, -1, -1);
-        }
-        catch (Exception e)
-        {
-            log.warn("CMP 资产读取失败 documentId={} assetId={}", documentId, assetId, e);
-            throw CmpException.conflict(CmpResultService.INTEGRITY, "资产读取失败");
-        }
+        // TASK-CMP-READ-PERFORMANCE-04 §6.1：改走**目标资产证据**路径。
+        // 原先每次读一张图都要 requireVerified 做整份结果核验（下载全部资产），
+        // 现在只读 manifest / structure / 目标资产各一次，其他资产字节读取为 0。
+        // 该路径**不**返回 VerifiedResult，也不参与全局可用性判断。
+        CmpAssetReadContext.TargetAsset target = readContext().readLatest(documentId, assetId);
+        return new FileBytes(HttpStatus.OK.value(), target.getBytes(), target.getBytes().length,
+                -1, -1);
     }
 
     /**
@@ -200,15 +191,18 @@ public class CmpAssetService
      */
     public String assetContentType(String documentId, String assetId) throws CmpException
     {
-        CmpResultService.VerifiedResult verified = resultService.requireVerified(documentId);
-        for (JsonNode asset : verified.getManifest().path("assets"))
+        // TASK-CMP-READ-PERFORMANCE-04 §6.1：Content-Type 与字节来自**同一次**已验证上下文，
+        // 不再为查类型而重跑一轮全资产核验。
+        CmpAssetReadContext.TargetAsset target;
+        try
         {
-            if (assetId.equals(asset.path("assetId").asText(null)))
-            {
-                return contentTypeByKey(asset.path("objectKey").asText(""));
-            }
+            target = readContext().readLatest(documentId, assetId);
         }
-        return "application/octet-stream";
+        catch (CmpException e)
+        {
+            return "application/octet-stream";
+        }
+        return target.getContentType();
     }
 
     public static String contentTypeByKey(String objectKey)
@@ -265,39 +259,11 @@ public class CmpAssetService
                     "该版本的来源身份与保存记录不一致");
         }
 
-        CmpResultService.VerifiedResult verified = resultService.requireVerified(job);
-        JsonNode manifest = verified.getManifest();
-        JsonNode target = null;
-        for (JsonNode asset : manifest.path("assets"))
-        {
-            if (assetId.equals(asset.path("assetId").asText(null)))
-            {
-                target = asset;
-                break;
-            }
-        }
-        if (target == null)
-        {
-            throw CmpException.notFound("ASSET_NOT_FOUND", "该版本 manifest 中无此资产: " + assetId);
-        }
-        String bucket = target.path("bucket").asText(props.getBuckets().getAssets());
-        String key = target.path("objectKey").asText(null);
-        try
-        {
-            byte[] bytes = storage.readAll(bucket, key, props.getResult().getMaxAssetBytes());
-            // 与下载接口同一实物核验：存在 + size + sha 必须与声明一致
-            resultService.requireAssetMatchesManifest(target, bucket, key, bytes);
-            return new FileBytes(HttpStatus.OK.value(), bytes, bytes.length, -1, -1);
-        }
-        catch (CmpException e)
-        {
-            throw e;
-        }
-        catch (Exception e)
-        {
-            log.warn("CMP 历史资产读取失败 valueId={} assetId={}", valueId, assetId, e);
-            throw CmpException.conflict(CmpResultService.INTEGRITY, "历史资产读取失败");
-        }
+        // §6.1：历史属性资产同样走目标证据路径，但**身份来自保存行**（job 已按 row 定位），
+        // 不回退最新任务；目标字节仍实算 SHA。
+        CmpAssetReadContext.TargetAsset target = readContext().read(job, assetId);
+        return new FileBytes(HttpStatus.OK.value(), target.getBytes(), target.getBytes().length,
+                -1, -1);
     }
 
     /**
@@ -325,37 +291,9 @@ public class CmpAssetService
             // 身份不再对应文档的当前可定位结果 → 明确不可用，不退回最新
             throw CmpException.conflict(CmpResultService.UNAVAILABLE, "该结果版本已不可用");
         }
-        CmpResultService.VerifiedResult verified = resultService.requireVerified(job);
-        JsonNode manifest = verified.getManifest();
-        JsonNode target = null;
-        for (JsonNode asset : manifest.path("assets"))
-        {
-            if (assetId.equals(asset.path("assetId").asText(null)))
-            {
-                target = asset;
-                break;
-            }
-        }
-        if (target == null)
-        {
-            throw CmpException.notFound("ASSET_NOT_FOUND", "该版本 manifest 中无此资产: " + assetId);
-        }
-        String bucket = target.path("bucket").asText(props.getBuckets().getAssets());
-        String key = target.path("objectKey").asText(null);
-        try
-        {
-            byte[] bytes = storage.readAll(bucket, key, props.getResult().getMaxAssetBytes());
-            resultService.requireAssetMatchesManifest(target, bucket, key, bytes);
-            return new FileBytes(HttpStatus.OK.value(), bytes, bytes.length, -1, -1);
-        }
-        catch (CmpException e)
-        {
-            throw e;
-        }
-        catch (Exception e)
-        {
-            log.warn("CMP 按身份读取资产失败 document={} assetId={}", documentId, assetId, e);
-            throw CmpException.conflict(CmpResultService.INTEGRITY, "资产读取失败");
-        }
+        // §6.1：按结果身份定位到的 job → 目标证据路径（身份已在上面校验过，不回退最新）
+        CmpAssetReadContext.TargetAsset target = readContext().read(job, assetId);
+        return new FileBytes(HttpStatus.OK.value(), target.getBytes(), target.getBytes().length,
+                -1, -1);
     }
 }

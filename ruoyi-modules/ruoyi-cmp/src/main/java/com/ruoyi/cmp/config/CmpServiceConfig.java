@@ -65,7 +65,10 @@ public class CmpServiceConfig
         return new HttpCmpPythonClient(
                 props.getPython().getBaseUrl(),
                 props.getPython().getConnectTimeoutMs(),
-                props.getPython().getReadTimeoutMs());
+                props.getPython().getReadTimeoutMs(),
+                // 轻量 status 查询专用有界时限（§5.1：短于前端 10s 上限）
+                props.getPython().getStatusConnectTimeoutMs(),
+                props.getPython().getStatusReadTimeoutMs());
     }
 
     /**

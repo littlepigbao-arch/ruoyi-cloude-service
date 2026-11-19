@@ -68,18 +68,34 @@ public class CmpStatusQueryTest extends TestCase
     /** SQ04：状态查询不访问任何对象存储操作。 */
     public void testStatusQueryNeverTouchesObjectStorage() throws Exception
     {
+        // TASK-CMP-READ-PERFORMANCE-04 §5.1：终态任务已走"直接读库"短路，本用例要验证的
+        // 是"非终态轻量查询也不碰对象存储"，因此夹具改用非终态（RUNNING）。
+        CmpParseJob running = Fixtures.succeededJob(job.getResultManifestSha256());
+        running.setCmpJobId("cmpj-test00000000000000000000000r1");
+        running.setNativeState("RUNNING");
+        running.setResultRefJobId(null);
+        running.setResultRefAttemptNo(null);
+        running.setResultManifestKey(null);
+        running.setResultManifestSha256(null);
+        parseJobMapper.insert(running);
+        // 夹具的假 Python 客户端固定返回 SUCCEEDED 视图；此处需要"同步后仍为 RUNNING"，
+        // 因此为本用例单独构造一个返回 RUNNING 的服务链（创建/取消行为不变）。
+        FakePythonClient runningClient = new FakePythonClient()
+                .thenReturn(FakePythonClient.view(Fixtures.JOB_ID, "RUNNING", Fixtures.DOCUMENT_ID));
+        CmpResultService runningResult = new CmpResultService(parseJobMapper, storage, new CmpProperties());
+        CmpParseJobService runningJobs = new CmpParseJobService(new FakeCmpDocumentMapper(),
+                parseJobMapper, runningClient, runningResult, new CmpProperties());
+        CmpQueryService runningQuery = new CmpQueryService(parseJobMapper, runningClient, runningJobs);
         storage.reset();
-        ParseJobStatusView status = queryService.getStatus(job.getCmpJobId());
+        ParseJobStatusView status = runningQuery.getStatus(running.getCmpJobId());
         assertEquals("轻量状态查询不得读取/stat 任何对象", 0, storage.getCalls());
         assertEquals(ParseJobStatusView.VERIFICATION_NOT_CHECKED, status.getResultVerification());
         assertEquals(Boolean.FALSE, status.getResultAvailable());
-        assertEquals("SUCCEEDED", status.getNativeState());
+        assertEquals("RUNNING", status.getNativeState());
         assertEquals("SYNCED", status.getSyncState());
-        assertEquals(Fixtures.JOB_ID, status.getResultRef().getJobId());
-        assertEquals(Integer.valueOf(Fixtures.ATTEMPT_NO), status.getResultRef().getAttemptNo());
-        assertEquals(Fixtures.MANIFEST_KEY, status.getPublishedManifestKey());
-        assertEquals(CmpIds.sha256Hex(Fixtures.manifestBytes(Fixtures.manifest(Fixtures.structureBytes(),
-                CmpIds.sha256Hex(Fixtures.structureBytes())))), status.getPublishedManifestSha256());
+        assertNull("非终态任务尚无结果引用", status.getResultRef());
+        assertNull("非终态任务尚无 manifest 键", status.getPublishedManifestKey());
+        assertNull("非终态任务尚无 manifest 摘要", status.getPublishedManifestSha256());
         assertNotNull("成功同步须给出最近同步时间", status.getLastSyncedAt());
     }
 
@@ -102,11 +118,18 @@ public class CmpStatusQueryTest extends TestCase
                 parseJobMapper, failing, resultService, new CmpProperties());
         CmpQueryService svc = new CmpQueryService(parseJobMapper, failing, parseJobService);
 
+        // TASK-CMP-READ-PERFORMANCE-04 §5.1：终态任务不再回源，本用例验证的是
+        // "非终态任务同步失败 → UNKNOWN"，因此夹具改为 RUNNING。
+        CmpParseJob running = Fixtures.succeededJob(job.getResultManifestSha256());
+        running.setCmpJobId("cmpj-test00000000000000000000000r2");
+        running.setNativeState("RUNNING");
+        parseJobMapper.insert(running);
+
         storage.reset();
-        ParseJobStatusView status = svc.getStatus(job.getCmpJobId());
+        ParseJobStatusView status = svc.getStatus(running.getCmpJobId());
         assertEquals("同步失败也不得读取对象存储", 0, storage.getCalls());
         assertEquals("UNKNOWN", status.getSyncState());
-        assertEquals("同步失败不得改写 nativeState", "SUCCEEDED", status.getNativeState());
+        assertEquals("同步失败不得改写 nativeState", "RUNNING", status.getNativeState());
         assertEquals("UPSTREAM_UNAVAILABLE", status.getErrorCode());
         assertEquals(Integer.valueOf(CmpPythonException.STATUS_TRANSPORT), status.getUpstreamHttpStatus());
         assertNull("同步失败不编造最近成功时间", status.getLastSyncedAt());

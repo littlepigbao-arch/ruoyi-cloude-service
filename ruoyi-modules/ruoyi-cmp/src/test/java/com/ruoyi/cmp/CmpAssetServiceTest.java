@@ -61,6 +61,8 @@ public class CmpAssetServiceTest extends TestCase
 
         CmpResultService resultService = new CmpResultService(parseJobMapper, storage, props);
         assetService = new CmpAssetService(documentMapper, resultService, storage, props);
+        // TASK-CMP-READ-PERFORMANCE-04：资产读取改走目标证据路径，需要 parseJobMapper（生产由 Spring setter 注入）
+        assetService.setHistoryDependencies(null, parseJobMapper);
     }
 
     // ---------------- A8 ----------------
