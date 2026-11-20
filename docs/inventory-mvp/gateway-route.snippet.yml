@@ -1,6 +1,11 @@
 # =====================================================================
 # 单机清册网关路由片段（待现场批准后由网关维护方合入；本批不配 Nacos、不验证）
-# 目标：浏览器 /inventory/v1/** → StripPrefix=1 → ruoyi-inventory 服务 /v1/**
+#
+# 三层路径（与 cmp 的 /cmp/v1/** 同模式，StripPrefix=1 即可，无需 RewritePath）：
+#   浏览器      /prod-api/inventory/v1/jobs      （前端 baseURL /prod-api/inventory + /v1/jobs）
+#   nginx 剥掉  /prod-api                        → 网关收到 /inventory/v1/jobs
+#   网关剥掉    /inventory                       → 服务收到 /v1/jobs（Controller @RequestMapping("/v1")）
+#   服务转发    /v1/jobs                         → 8848 /api/v1/inventory/jobs
 # =====================================================================
 spring:
   cloud:

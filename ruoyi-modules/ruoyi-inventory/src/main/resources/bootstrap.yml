@@ -29,6 +29,10 @@ spring:
         shared-configs:
           - application-${spring.profiles.active}.${spring.cloud.nacos.config.file-extension}
 
+# MyBatis：归属表 Mapper XML（共享 application-dev.yml 提供数据源）
+mybatis:
+  mapper-locations: classpath*:mapper/inventory/*.xml
+
 # 单机清册业务配置（本地默认值；联调时由 Nacos ruoyi-inventory-dev.yml 覆盖）
 inventory:
   upstream:

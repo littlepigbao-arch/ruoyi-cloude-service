@@ -4,12 +4,16 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import javax.servlet.http.HttpServletRequest;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ruoyi.inventory.client.InventoryClient;
 import com.ruoyi.inventory.client.InventoryClientException;
+import com.ruoyi.inventory.service.InventoryOwnershipException;
+import com.ruoyi.inventory.service.InventoryOwnershipService;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -20,75 +24,95 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * 单机清册对外 API（转发内网 8848 清册 Python 服务）
  *
- * 服务内路由 /api/v1/inventory/**（网关 /inventory/api/v1/inventory/** StripPrefix=1）。
- * 与前端 URL（baseURL /dev-api/inventory + /jobs 等）一致：剥掉 /dev-api/inventory 后直接落在本服务。
+ * 服务内路由 /v1/**（网关 /inventory/v1/** StripPrefix=1，与 cmp 的 /cmp/v1/** 同模式）。
  * 上游响应原样透传（8848 返回的 JSON 形状由前端解析；错误体同样是原样透传的可读文本）。
  *
- * 前端路径映射（前端 baseURL /prod-api/inventory，URL 即 /jobs 等，无 /v1）：
- *   POST /references                  → 上游 /api/v1/inventory/references
- *   POST /jobs                        → 上游 /api/v1/inventory/jobs
- *   GET  /jobs/{jobId}                → 上游 /api/v1/inventory/jobs/{jobId}
- *   POST /jobs/{jobId}/continue       → 上游 /api/v1/inventory/jobs/{jobId}/continue
- *   GET  /jobs/{jobId}/download       → 上游 /api/v1/inventory/jobs/{jobId}/download
- *   POST /comparisons                 → 上游 /api/v1/inventory/comparisons
- *   GET  /comparisons/{id}            → 上游 /api/v1/inventory/comparisons/{id}
- *   GET  /comparisons/{id}/download   → 上游 /api/v1/inventory/comparisons/{id}/download
- *   GET  /healthz                     → 上游 /api/v1/inventory/healthz
+ * 任务归属（FE07）：本服务对所有用户共用一个 8848 服务端密钥，账号级隔离由
+ * inventory_task_owner 表承担——提交时解析上游返回的任务 ID 记录 owner，
+ * 状态/继续/下载前校验当前登录用户（本人或超管），非本人 403。
+ *
+ * 前端路径映射（前端 baseURL /prod-api/inventory，URL 含 /v1）：
+ *   POST /v1/references                  → 上游 /api/v1/inventory/references
+ *   POST /v1/jobs                        → 上游 /api/v1/inventory/jobs
+ *   GET  /v1/jobs/{jobId}                → 上游 /api/v1/inventory/jobs/{jobId}
+ *   POST /v1/jobs/{jobId}/continue       → 上游 /api/v1/inventory/jobs/{jobId}/continue
+ *   GET  /v1/jobs/{jobId}/download       → 上游 /api/v1/inventory/jobs/{jobId}/download
+ *   POST /v1/comparisons                 → 上游 /api/v1/inventory/comparisons
+ *   GET  /v1/comparisons/{id}            → 上游 /api/v1/inventory/comparisons/{id}
+ *   GET  /v1/comparisons/{id}/download   → 上游 /api/v1/inventory/comparisons/{id}/download
+ *   GET  /v1/healthz                     → 上游 /api/v1/inventory/healthz
  *
  * @author ruoyi
  */
 @RestController
-@RequestMapping("/api/v1/inventory")
+@RequestMapping("/v1")
 public class InventoryController
 {
     private final InventoryClient client;
+    private final InventoryOwnershipService ownership;
+    private final ObjectMapper mapper = new ObjectMapper();
 
-    public InventoryController(InventoryClient client)
+    public InventoryController(InventoryClient client, InventoryOwnershipService ownership)
     {
         this.client = client;
+        this.ownership = ownership;
     }
 
     // ---------------- 生成 ----------------
 
-    /** 上传参考软件清册（单文件 XLSX，32 MiB 上限由上游强制）。multipart 原样透传。 */
+    /** 上传参考软件清册（单文件 XLSX，32 MiB 上限由上游强制）。multipart 原样透传；成功记录 file_id 归属。 */
     @PostMapping("/references")
     public ResponseEntity<byte[]> uploadReference(HttpServletRequest request)
             throws InventoryClientException, IOException
     {
         byte[] body = readBody(request);
-        return passthrough(client.exchange("POST", "/references", null,
-                request.getContentType(), body, false));
+        InventoryClient.Result result = client.exchange("POST", "/references", null,
+                request.getContentType(), body, false);
+        ResponseEntity<byte[]> response = passthrough(result);
+        recordOnSuccess(response, result.body, "file_id", InventoryOwnershipService.KIND_REFERENCE);
+        return response;
     }
 
-    /** 提交生成任务（Idempotency-Key 必带，重复提交沿用原键）。 */
+    /** 提交生成任务（Idempotency-Key 必带，重复提交沿用原键）；引用的参考清册须为本账号上传。 */
     @PostMapping("/jobs")
     public ResponseEntity<byte[]> submitJob(HttpServletRequest request,
                                             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey)
             throws InventoryClientException, IOException
     {
         byte[] body = readBody(request);
-        return passthrough(client.exchange("POST", "/jobs", idempotencyKey,
-                request.getContentType(), body, false));
+        String referenceId = TaskJson.extractReferenceId(body);
+        if (referenceId != null)
+        {
+            ownership.requireOwnedReference(referenceId);
+        }
+        InventoryClient.Result result = client.exchange("POST", "/jobs", idempotencyKey,
+                request.getContentType(), body, false);
+        ResponseEntity<byte[]> response = passthrough(result);
+        recordOnSuccess(response, result.body, "job_id", InventoryOwnershipService.KIND_JOB);
+        return response;
     }
 
-    /** 查询生成任务状态。 */
+    /** 查询生成任务状态（仅任务归属人）。 */
     @GetMapping("/jobs/{jobId}")
     public ResponseEntity<byte[]> jobStatus(@PathVariable String jobId) throws InventoryClientException
     {
+        ownership.requireOwner(segment(jobId), InventoryOwnershipService.KIND_JOB);
         return passthrough(client.exchange("GET", "/jobs/" + segment(jobId), null, null, null, false));
     }
 
-    /** 待确认后继续。 */
+    /** 待确认后继续（仅任务归属人）。 */
     @PostMapping("/jobs/{jobId}/continue")
     public ResponseEntity<byte[]> continueJob(@PathVariable String jobId) throws InventoryClientException, IOException
     {
+        ownership.requireOwner(segment(jobId), InventoryOwnershipService.KIND_JOB);
         return passthrough(client.exchange("POST", "/jobs/" + segment(jobId) + "/continue", null, null, null, false));
     }
 
-    /** 下载生成结果 ZIP（兼容上游 302 短时地址与 200 直传）。 */
+    /** 下载生成结果 ZIP（仅任务归属人；兼容上游 302 短时地址与 200 直传）。 */
     @GetMapping("/jobs/{jobId}/download")
     public ResponseEntity<byte[]> downloadJob(@PathVariable String jobId) throws InventoryClientException
     {
+        ownership.requireOwner(segment(jobId), InventoryOwnershipService.KIND_JOB);
         return passthroughDownload(client.exchange("GET", "/jobs/" + segment(jobId) + "/download", null, null, null, true));
     }
 
@@ -101,32 +125,76 @@ public class InventoryController
             throws InventoryClientException, IOException
     {
         byte[] body = readBody(request);
-        return passthrough(client.exchange("POST", "/comparisons", idempotencyKey,
-                request.getContentType(), body, false));
+        InventoryClient.Result result = client.exchange("POST", "/comparisons", idempotencyKey,
+                request.getContentType(), body, false);
+        ResponseEntity<byte[]> response = passthrough(result);
+        recordOnSuccess(response, result.body, "comparison_id", InventoryOwnershipService.KIND_COMPARISON);
+        return response;
     }
 
-    /** 查询比对任务状态。 */
+    /** 查询比对任务状态（仅任务归属人）。 */
     @GetMapping("/comparisons/{comparisonId}")
     public ResponseEntity<byte[]> comparisonStatus(@PathVariable String comparisonId) throws InventoryClientException
     {
+        ownership.requireOwner(segment(comparisonId), InventoryOwnershipService.KIND_COMPARISON);
         return passthrough(client.exchange("GET", "/comparisons/" + segment(comparisonId), null, null, null, false));
     }
 
-    /** 下载比对报告。 */
+    /** 下载比对报告（仅任务归属人）。 */
     @GetMapping("/comparisons/{comparisonId}/download")
     public ResponseEntity<byte[]> downloadComparison(@PathVariable String comparisonId) throws InventoryClientException
     {
+        ownership.requireOwner(segment(comparisonId), InventoryOwnershipService.KIND_COMPARISON);
         return passthroughDownload(
                 client.exchange("GET", "/comparisons/" + segment(comparisonId) + "/download", null, null, null, true));
     }
 
     // ---------------- 健康 ----------------
 
-    /** 上游健康检查（含比较队列就绪状态）。 */
+    /** 上游健康检查（含比较队列就绪状态；无归属含义，不校验）。 */
     @GetMapping("/healthz")
     public ResponseEntity<byte[]> health() throws InventoryClientException
     {
         return passthrough(client.exchange("GET", "/healthz", null, null, null, false));
+    }
+
+    // ---------------- 归属 ----------------
+
+    /** 上游 2xx 且响应带任务 ID 时登记归属；登记失败按 503 返回（重试沿用幂等键，任务不丢）。 */
+    private void recordOnSuccess(ResponseEntity<byte[]> response, byte[] upstreamBody, String idField, String kind)
+    {
+        if (response.getStatusCode() != HttpStatus.OK && response.getStatusCode() != HttpStatus.CREATED
+                && response.getStatusCode() != HttpStatus.ACCEPTED)
+        {
+            return;
+        }
+        String taskId = TaskJson.extractId(upstreamBody, idField);
+        if (taskId == null)
+        {
+            throw new InventoryOwnershipException(false, "上游响应缺少 " + idField + "，无法登记任务归属");
+        }
+        ownership.record(taskId, kind);
+    }
+
+    /** 归属异常转 R 形状 JSON（前端信封读 msg）。 */
+    @ExceptionHandler(InventoryOwnershipException.class)
+    public ResponseEntity<byte[]> onOwnershipError(InventoryOwnershipException error)
+    {
+        int code = error.isForbidden() ? 403 : 503;
+        String payload = "{\"code\":" + code + ",\"msg\":\"" + jsonEscape(error.getMessage()) + "\"}";
+        return ResponseEntity.status(error.isForbidden() ? HttpStatus.FORBIDDEN : HttpStatus.SERVICE_UNAVAILABLE)
+                .contentType(MediaType.APPLICATION_JSON)
+                .header(HttpHeaders.CACHE_CONTROL, "no-store")
+                .body(payload.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    private static String jsonEscape(String text)
+    {
+        if (text == null)
+        {
+            return "";
+        }
+        return text.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", " ").replace("\r", " ");
     }
 
     // ---------------- 内部 ----------------
@@ -184,7 +252,7 @@ public class InventoryController
         return id;
     }
 
-    /** 读取原始请求体（JSON 或 multipart 原样流）。 */
+    /** 读取原始请求体（JSON 或 multipart 原样流；本服务 multipart 解析已关闭）。 */
     private static byte[] readBody(HttpServletRequest request) throws IOException
     {
         try (InputStream in = request.getInputStream())
@@ -199,5 +267,4 @@ public class InventoryController
             return out.toByteArray();
         }
     }
-
 }

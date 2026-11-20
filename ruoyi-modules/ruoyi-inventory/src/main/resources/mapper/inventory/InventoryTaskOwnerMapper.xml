@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ruoyi.inventory.mapper.InventoryTaskOwnerMapper">
+
+    <resultMap id="OwnerResult" type="com.ruoyi.inventory.domain.InventoryTaskOwner">
+        <result property="taskId" column="task_id"/>
+        <result property="taskKind" column="task_kind"/>
+        <result property="userId" column="user_id"/>
+        <result property="userName" column="user_name"/>
+        <result property="createdAt" column="created_at"/>
+    </resultMap>
+
+    <insert id="insertIgnore" parameterType="com.ruoyi.inventory.domain.InventoryTaskOwner">
+        insert ignore into inventory_task_owner (task_id, task_kind, user_id, user_name)
+        values (#{taskId}, #{taskKind}, #{userId}, #{userName})
+    </insert>
+
+    <select id="selectByTaskId" parameterType="String" resultMap="OwnerResult">
+        select task_id, task_kind, user_id, user_name, created_at
+        from inventory_task_owner
+        where task_id = #{taskId}
+    </select>
+
+</mapper>

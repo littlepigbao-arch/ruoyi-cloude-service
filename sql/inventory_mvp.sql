@@ -13,3 +13,16 @@ insert into sys_menu values('2004', '单机清册', '0', '5', 'inventory', null,
 
 -- 菜单：清册工作台（component 对应前端 src/views/inventory/index.vue）
 insert into sys_menu values('2005', '清册工作台', '2004', '1', 'workbench', 'inventory/index', '', '', 1, 0, 'C', '0', '0', 'inventory:workspace:view', 'form', 'admin', sysdate(), '', null, '单机清册工作台菜单');
+
+-- 2. 任务归属表：提交时记录 owner（解析上游返回的 job_id / comparison_id / file_id），
+--    状态/继续/下载前按若依账号校验；转发服务共用一个 8848 服务端密钥，
+--    任务级的归属隔离由本表承担（FE07 双账号验收依据）。
+CREATE TABLE IF NOT EXISTS inventory_task_owner (
+    task_id    VARCHAR(64) NOT NULL COMMENT '任务ID job_id / comparison_id / file_id（UUID）',
+    task_kind  VARCHAR(16) NOT NULL COMMENT '任务种类 job / comparison / reference',
+    user_id    BIGINT      NOT NULL COMMENT '归属用户ID',
+    user_name  VARCHAR(64) NULL COMMENT '归属用户名（审计）',
+    created_at DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '记录时间',
+    PRIMARY KEY (task_id),
+    KEY idx_inv_owner_user (user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='单机清册任务归属表';
