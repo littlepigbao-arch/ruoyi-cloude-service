@@ -1,0 +1,1146 @@
+{
+ "schemaVersion": "1.0",
+ "documentId": "cmp-ai-fill-05-sample",
+ "parserVersion": "parser-0.5.1",
+ "source": {
+  "bucket": "local",
+  "objectKey": "cmp-ai-fill-05-sample.pdf",
+  "sha256": "c98b07c454476c21bc160ee39322a4b318f292b6265fbb8a5cfba7c54b0225ad"
+ },
+ "pageCount": 30,
+ "sections": [
+  {
+   "sectionId": "S001",
+   "number": "1",
+   "title": "概述",
+   "normalizedTitle": "概述",
+   "level": 1,
+   "parentId": null,
+   "breadcrumb": [
+    "概述"
+   ],
+   "headingPage": 3,
+   "pageStart": 3,
+   "pageEnd": 6,
+   "order": 0,
+   "headingConfidence": 1.0,
+   "directBlockIds": [
+    "B004",
+    "B005"
+   ],
+   "warnings": []
+  },
+  {
+   "sectionId": "S002",
+   "number": "1.1",
+   "title": "适用范围",
+   "normalizedTitle": "适用范围",
+   "level": 2,
+   "parentId": "S001",
+   "breadcrumb": [
+    "概述",
+    "适用范围"
+   ],
+   "headingPage": 4,
+   "pageStart": 4,
+   "pageEnd": 4,
+   "order": 1,
+   "headingConfidence": 1.0,
+   "directBlockIds": [
+    "B006",
+    "B007"
+   ],
+   "warnings": []
+  },
+  {
+   "sectionId": "S003",
+   "number": "1.2",
+   "title": "术语与缩略语",
+   "normalizedTitle": "术语与缩略语",
+   "level": 2,
+   "parentId": "S001",
+   "breadcrumb": [
+    "概述",
+    "术语与缩略语"
+   ],
+   "headingPage": 5,
+   "pageStart": 5,
+   "pageEnd": 5,
+   "order": 2,
+   "headingConfidence": 1.0,
+   "directBlockIds": [
+    "B008",
+    "B009"
+   ],
+   "warnings": []
+  },
+  {
+   "sectionId": "S004",
+   "number": "1.3",
+   "title": "引用文件",
+   "normalizedTitle": "引用文件",
+   "level": 2,
+   "parentId": "S001",
+   "breadcrumb": [
+    "概述",
+    "引用文件"
+   ],
+   "headingPage": 6,
+   "pageStart": 6,
+   "pageEnd": 6,
+   "order": 3,
+   "headingConfidence": 1.0,
+   "directBlockIds": [
+    "B010",
+    "B011"
+   ],
+   "warnings": []
+  },
+  {
+   "sectionId": "S005",
+   "number": "2",
+   "title": "构型管理组织",
+   "normalizedTitle": "构型管理组织",
+   "level": 1,
+   "parentId": null,
+   "breadcrumb": [
+    "构型管理组织"
+   ],
+   "headingPage": 7,
+   "pageStart": 7,
+   "pageEnd": 9,
+   "order": 4,
+   "headingConfidence": 1.0,
+   "directBlockIds": [
+    "B012",
+    "B013"
+   ],
+   "warnings": []
+  },
+  {
+   "sectionId": "S006",
+   "number": "2.1",
+   "title": "组织体系",
+   "normalizedTitle": "组织体系",
+   "level": 2,
+   "parentId": "S005",
+   "breadcrumb": [
+    "构型管理组织",
+    "组织体系"
+   ],
+   "headingPage": 8,
+   "pageStart": 8,
+   "pageEnd": 8,
+   "order": 5,
+   "headingConfidence": 1.0,
+   "directBlockIds": [
+    "B014",
+    "B015"
+   ],
+   "warnings": []
+  },
+  {
+   "sectionId": "S007",
+   "number": "2.2",
+   "title": "角色职责与接口",
+   "normalizedTitle": "角色职责与接口",
+   "level": 2,
+   "parentId": "S005",
+   "breadcrumb": [
+    "构型管理组织",
+    "角色职责与接口"
+   ],
+   "headingPage": 9,
+   "pageStart": 9,
+   "pageEnd": 9,
+   "order": 6,
+   "headingConfidence": 1.0,
+   "directBlockIds": [
+    "B016"
+   ],
+   "warnings": []
+  },
+  {
+   "sectionId": "S008",
+   "number": "3",
+   "title": "构型标识",
+   "normalizedTitle": "构型标识",
+   "level": 1,
+   "parentId": null,
+   "breadcrumb": [
+    "构型标识"
+   ],
+   "headingPage": 10,
+   "pageStart": 10,
+   "pageEnd": 13,
+   "order": 7,
+   "headingConfidence": 1.0,
+   "directBlockIds": [
+    "B017"
+   ],
+   "warnings": []
+  },
+  {
+   "sectionId": "S009",
+   "number": "3.1",
+   "title": "产品标识号",
+   "normalizedTitle": "产品标识号",
+   "level": 2,
+   "parentId": "S008",
+   "breadcrumb": [
+    "构型标识",
+    "产品标识号"
+   ],
+   "headingPage": 11,
+   "pageStart": 11,
+   "pageEnd": 11,
+   "order": 8,
+   "headingConfidence": 1.0,
+   "directBlockIds": [
+    "B018"
+   ],
+   "warnings": []
+  },
+  {
+   "sectionId": "S010",
+   "number": "3.2",
+   "title": "编号规则",
+   "normalizedTitle": "编号规则",
+   "level": 2,
+   "parentId": "S008",
+   "breadcrumb": [
+    "构型标识",
+    "编号规则"
+   ],
+   "headingPage": 12,
+   "pageStart": 12,
+   "pageEnd": 12,
+   "order": 9,
+   "headingConfidence": 1.0,
+   "directBlockIds": [
+    "B019"
+   ],
+   "warnings": []
+  },
+  {
+   "sectionId": "S011",
+   "number": "3.3",
+   "title": "软件件号与设备件号关联",
+   "normalizedTitle": "软件件号与设备件号关联",
+   "level": 2,
+   "parentId": "S008",
+   "breadcrumb": [
+    "构型标识",
+    "软件件号与设备件号关联"
+   ],
+   "headingPage": 13,
+   "pageStart": 13,
+   "pageEnd": 13,
+   "order": 10,
+   "headingConfidence": 1.0,
+   "directBlockIds": [
+    "B020"
+   ],
+   "warnings": []
+  },
+  {
+   "sectionId": "S012",
+   "number": "4",
+   "title": "构型控制",
+   "normalizedTitle": "构型控制",
+   "level": 1,
+   "parentId": null,
+   "breadcrumb": [
+    "构型控制"
+   ],
+   "headingPage": 14,
+   "pageStart": 14,
+   "pageEnd": 18,
+   "order": 11,
+   "headingConfidence": 1.0,
+   "directBlockIds": [
+    "B021"
+   ],
+   "warnings": []
+  },
+  {
+   "sectionId": "S013",
+   "number": "4.1",
+   "title": "更改分类",
+   "normalizedTitle": "更改分类",
+   "level": 2,
+   "parentId": "S012",
+   "breadcrumb": [
+    "构型控制",
+    "更改分类"
+   ],
+   "headingPage": 15,
+   "pageStart": 15,
+   "pageEnd": 15,
+   "order": 12,
+   "headingConfidence": 1.0,
+   "directBlockIds": [
+    "B022"
+   ],
+   "warnings": []
+  },
+  {
+   "sectionId": "S014",
+   "number": "4.2",
+   "title": "更改传递流程",
+   "normalizedTitle": "更改传递流程",
+   "level": 2,
+   "parentId": "S012",
+   "breadcrumb": [
+    "构型控制",
+    "更改传递流程"
+   ],
+   "headingPage": 16,
+   "pageStart": 16,
+   "pageEnd": 16,
+   "order": 13,
+   "headingConfidence": 1.0,
+   "directBlockIds": [
+    "B023"
+   ],
+   "warnings": []
+  },
+  {
+   "sectionId": "S015",
+   "number": "4.3",
+   "title": "更改评估的组织",
+   "normalizedTitle": "更改评估的组织",
+   "level": 2,
+   "parentId": "S012",
+   "breadcrumb": [
+    "构型控制",
+    "更改评估的组织"
+   ],
+   "headingPage": 17,
+   "pageStart": 17,
+   "pageEnd": 17,
+   "order": 14,
+   "headingConfidence": 1.0,
+   "directBlockIds": [
+    "B024"
+   ],
+   "warnings": []
+  },
+  {
+   "sectionId": "S016",
+   "number": "4.4",
+   "title": "更改决策机制",
+   "normalizedTitle": "更改决策机制",
+   "level": 2,
+   "parentId": "S012",
+   "breadcrumb": [
+    "构型控制",
+    "更改决策机制"
+   ],
+   "headingPage": 18,
+   "pageStart": 18,
+   "pageEnd": 18,
+   "order": 15,
+   "headingConfidence": 1.0,
+   "directBlockIds": [
+    "B025"
+   ],
+   "warnings": []
+  },
+  {
+   "sectionId": "S017",
+   "number": "5",
+   "title": "构型纪实",
+   "normalizedTitle": "构型纪实",
+   "level": 1,
+   "parentId": null,
+   "breadcrumb": [
+    "构型纪实"
+   ],
+   "headingPage": 19,
+   "pageStart": 19,
+   "pageEnd": 21,
+   "order": 16,
+   "headingConfidence": 1.0,
+   "directBlockIds": [
+    "B026"
+   ],
+   "warnings": []
+  },
+  {
+   "sectionId": "S018",
+   "number": "5.1",
+   "title": "文件收集与归档",
+   "normalizedTitle": "文件收集与归档",
+   "level": 2,
+   "parentId": "S017",
+   "breadcrumb": [
+    "构型纪实",
+    "文件收集与归档"
+   ],
+   "headingPage": 20,
+   "pageStart": 20,
+   "pageEnd": 20,
+   "order": 17,
+   "headingConfidence": 1.0,
+   "directBlockIds": [
+    "B027"
+   ],
+   "warnings": []
+  },
+  {
+   "sectionId": "S019",
+   "number": "5.2",
+   "title": "数据查询与追溯",
+   "normalizedTitle": "数据查询与追溯",
+   "level": 2,
+   "parentId": "S017",
+   "breadcrumb": [
+    "构型纪实",
+    "数据查询与追溯"
+   ],
+   "headingPage": 21,
+   "pageStart": 21,
+   "pageEnd": 21,
+   "order": 18,
+   "headingConfidence": 1.0,
+   "directBlockIds": [
+    "B028"
+   ],
+   "warnings": []
+  },
+  {
+   "sectionId": "S020",
+   "number": "6",
+   "title": "构型审核",
+   "normalizedTitle": "构型审核",
+   "level": 1,
+   "parentId": null,
+   "breadcrumb": [
+    "构型审核"
+   ],
+   "headingPage": 22,
+   "pageStart": 22,
+   "pageEnd": 25,
+   "order": 19,
+   "headingConfidence": 1.0,
+   "directBlockIds": [
+    "B029"
+   ],
+   "warnings": []
+  },
+  {
+   "sectionId": "S021",
+   "number": "6.1",
+   "title": "功能构型审核",
+   "normalizedTitle": "功能构型审核",
+   "level": 2,
+   "parentId": "S020",
+   "breadcrumb": [
+    "构型审核",
+    "功能构型审核"
+   ],
+   "headingPage": 23,
+   "pageStart": 23,
+   "pageEnd": 23,
+   "order": 20,
+   "headingConfidence": 1.0,
+   "directBlockIds": [
+    "B030"
+   ],
+   "warnings": []
+  },
+  {
+   "sectionId": "S022",
+   "number": "6.2",
+   "title": "物理构型审核",
+   "normalizedTitle": "物理构型审核",
+   "level": 2,
+   "parentId": "S020",
+   "breadcrumb": [
+    "构型审核",
+    "物理构型审核"
+   ],
+   "headingPage": 24,
+   "pageStart": 24,
+   "pageEnd": 24,
+   "order": 21,
+   "headingConfidence": 1.0,
+   "directBlockIds": [
+    "B031"
+   ],
+   "warnings": []
+  },
+  {
+   "sectionId": "S023",
+   "number": "6.3",
+   "title": "审核周期",
+   "normalizedTitle": "审核周期",
+   "level": 2,
+   "parentId": "S020",
+   "breadcrumb": [
+    "构型审核",
+    "审核周期"
+   ],
+   "headingPage": 25,
+   "pageStart": 25,
+   "pageEnd": 25,
+   "order": 22,
+   "headingConfidence": 1.0,
+   "directBlockIds": [
+    "B032"
+   ],
+   "warnings": []
+  },
+  {
+   "sectionId": "S024",
+   "number": "7",
+   "title": "次级供应商构型管理",
+   "normalizedTitle": "次级供应商构型管理",
+   "level": 1,
+   "parentId": null,
+   "breadcrumb": [
+    "次级供应商构型管理"
+   ],
+   "headingPage": 26,
+   "pageStart": 26,
+   "pageEnd": 29,
+   "order": 23,
+   "headingConfidence": 1.0,
+   "directBlockIds": [
+    "B033"
+   ],
+   "warnings": []
+  },
+  {
+   "sectionId": "S025",
+   "number": "7.1",
+   "title": "次级供应商清单",
+   "normalizedTitle": "次级供应商清单",
+   "level": 2,
+   "parentId": "S024",
+   "breadcrumb": [
+    "次级供应商构型管理",
+    "次级供应商清单"
+   ],
+   "headingPage": 27,
+   "pageStart": 27,
+   "pageEnd": 27,
+   "order": 24,
+   "headingConfidence": 1.0,
+   "directBlockIds": [
+    "B034"
+   ],
+   "warnings": []
+  },
+  {
+   "sectionId": "S026",
+   "number": "7.2",
+   "title": "次级供应商件号转化",
+   "normalizedTitle": "次级供应商件号转化",
+   "level": 2,
+   "parentId": "S024",
+   "breadcrumb": [
+    "次级供应商构型管理",
+    "次级供应商件号转化"
+   ],
+   "headingPage": 28,
+   "pageStart": 28,
+   "pageEnd": 28,
+   "order": 25,
+   "headingConfidence": 1.0,
+   "directBlockIds": [
+    "B035"
+   ],
+   "warnings": []
+  },
+  {
+   "sectionId": "S027",
+   "number": "7.3",
+   "title": "第三方软件说明",
+   "normalizedTitle": "第三方软件说明",
+   "level": 2,
+   "parentId": "S024",
+   "breadcrumb": [
+    "次级供应商构型管理",
+    "第三方软件说明"
+   ],
+   "headingPage": 29,
+   "pageStart": 29,
+   "pageEnd": 29,
+   "order": 26,
+   "headingConfidence": 1.0,
+   "directBlockIds": [
+    "B036"
+   ],
+   "warnings": []
+  },
+  {
+   "sectionId": "S028",
+   "number": "7.4",
+   "title": "待补充章节",
+   "normalizedTitle": "待补充章节",
+   "level": 2,
+   "parentId": "S024",
+   "breadcrumb": [
+    "次级供应商构型管理",
+    "待补充章节"
+   ],
+   "headingPage": 29,
+   "pageStart": 29,
+   "pageEnd": 29,
+   "order": 27,
+   "headingConfidence": 1.0,
+   "directBlockIds": [],
+   "warnings": []
+  },
+  {
+   "sectionId": "S029",
+   "number": "8",
+   "title": "附录",
+   "normalizedTitle": "附录",
+   "level": 1,
+   "parentId": null,
+   "breadcrumb": [
+    "附录"
+   ],
+   "headingPage": 30,
+   "pageStart": 30,
+   "pageEnd": 30,
+   "order": 28,
+   "headingConfidence": 1.0,
+   "directBlockIds": [
+    "B037"
+   ],
+   "warnings": []
+  }
+ ],
+ "blocks": [
+  {
+   "blockId": "B001",
+   "sectionId": null,
+   "type": "text",
+   "order": 0,
+   "page": 1,
+   "bbox": [
+    62.36,
+    59.2,
+    224.52,
+    75.2
+   ],
+   "text": "构型管理计划（CMP）"
+  },
+  {
+   "blockId": "B002",
+   "sectionId": null,
+   "type": "text",
+   "order": 1,
+   "page": 1,
+   "bbox": [
+    62.36,
+    89.21,
+    390.78,
+    139.71
+   ],
+   "text": "供应商：合成样本供应商（非真实企业）\n产品：合成样本机载软件 v1.0\n本文件为 TASK-CMP-AI-FILL-05 专用合成样本，不对应任何真实产品。"
+  },
+  {
+   "blockId": "B003",
+   "sectionId": null,
+   "type": "text",
+   "order": 2,
+   "page": 2,
+   "bbox": [
+    62.36,
+    793.54,
+    195.99,
+    801.54
+   ],
+   "text": "合成测试样本  非真实业务文件  第 2 页"
+  },
+  {
+   "blockId": "B004",
+   "sectionId": "S001",
+   "type": "text",
+   "order": 3,
+   "page": 3,
+   "bbox": [
+    62.36,
+    89.21,
+    336.78,
+    99.71
+   ],
+   "text": "本章介绍本构型管理计划（CMP）的编制目的与适用范围。"
+  },
+  {
+   "blockId": "B005",
+   "sectionId": "S001",
+   "type": "text",
+   "order": 4,
+   "page": 3,
+   "bbox": [
+    62.36,
+    793.54,
+    195.99,
+    801.54
+   ],
+   "text": "合成测试样本  非真实业务文件  第 4 页"
+  },
+  {
+   "blockId": "B006",
+   "sectionId": "S002",
+   "type": "text",
+   "order": 5,
+   "page": 4,
+   "bbox": [
+    62.36,
+    89.21,
+    429.86,
+    119.71
+   ],
+   "text": "本计划适用于本供应商为本项目提供的机载软件及其关联硬件的构型管理活动。\n不适用于供应商内部非本项目产品的构型管理。"
+  },
+  {
+   "blockId": "B007",
+   "sectionId": "S002",
+   "type": "text",
+   "order": 6,
+   "page": 4,
+   "bbox": [
+    62.36,
+    793.54,
+    195.99,
+    801.54
+   ],
+   "text": "合成测试样本  非真实业务文件  第 5 页"
+  },
+  {
+   "blockId": "B008",
+   "sectionId": "S003",
+   "type": "text",
+   "order": 7,
+   "page": 5,
+   "bbox": [
+    62.36,
+    89.21,
+    346.44,
+    119.71
+   ],
+   "text": "CMP：构型管理计划；CI：构型项；LRU：航线可更换单元。\nCCB：更改控制委员会。"
+  },
+  {
+   "blockId": "B009",
+   "sectionId": "S003",
+   "type": "text",
+   "order": 8,
+   "page": 5,
+   "bbox": [
+    62.36,
+    793.54,
+    195.99,
+    801.54
+   ],
+   "text": "合成测试样本  非真实业务文件  第 6 页"
+  },
+  {
+   "blockId": "B010",
+   "sectionId": "S004",
+   "type": "text",
+   "order": 9,
+   "page": 6,
+   "bbox": [
+    62.36,
+    89.21,
+    282.81,
+    119.71
+   ],
+   "text": "GJB 9001C 质量管理体系要求。\n供应商内部程序文件 QP-CM-01 构型管理程序。"
+  },
+  {
+   "blockId": "B011",
+   "sectionId": "S004",
+   "type": "text",
+   "order": 10,
+   "page": 6,
+   "bbox": [
+    62.36,
+    793.54,
+    195.99,
+    801.54
+   ],
+   "text": "合成测试样本  非真实业务文件  第 7 页"
+  },
+  {
+   "blockId": "B012",
+   "sectionId": "S005",
+   "type": "text",
+   "order": 11,
+   "page": 7,
+   "bbox": [
+    62.36,
+    89.21,
+    293.36,
+    99.71
+   ],
+   "text": "本章说明供应商内部的构型管理组织与职责接口。"
+  },
+  {
+   "blockId": "B013",
+   "sectionId": "S005",
+   "type": "text",
+   "order": 12,
+   "page": 7,
+   "bbox": [
+    62.36,
+    793.54,
+    195.99,
+    801.54
+   ],
+   "text": "合成测试样本  非真实业务文件  第 8 页"
+  },
+  {
+   "blockId": "B014",
+   "sectionId": "S006",
+   "type": "text",
+   "order": 13,
+   "page": 8,
+   "bbox": [
+    62.36,
+    89.21,
+    398.36,
+    99.71
+   ],
+   "text": "构型管理由质量部牵头，设计、工艺、生产、服务各部门设构型管理员。"
+  },
+  {
+   "blockId": "B015",
+   "sectionId": "S006",
+   "type": "text",
+   "order": 14,
+   "page": 8,
+   "bbox": [
+    62.36,
+    793.54,
+    195.99,
+    801.54
+   ],
+   "text": "合成测试样本  非真实业务文件  第 9 页"
+  },
+  {
+   "blockId": "B016",
+   "sectionId": "S007",
+   "type": "text",
+   "order": 15,
+   "page": 9,
+   "bbox": [
+    62.36,
+    89.21,
+    259.15,
+    119.71
+   ],
+   "text": "构型管理经理负责与COMAC的日常接口。\n各专业构型管理员负责本专业数据维护。"
+  },
+  {
+   "blockId": "B017",
+   "sectionId": "S008",
+   "type": "text",
+   "order": 16,
+   "page": 10,
+   "bbox": [
+    62.36,
+    89.21,
+    240.86,
+    99.71
+   ],
+   "text": "本章规定构型标识的组成与编号规则。"
+  },
+  {
+   "blockId": "B018",
+   "sectionId": "S009",
+   "type": "text",
+   "order": 17,
+   "page": 11,
+   "bbox": [
+    62.36,
+    89.21,
+    293.36,
+    99.71
+   ],
+   "text": "产品标识号由型号代码、件号和更改号组合而成。"
+  },
+  {
+   "blockId": "B019",
+   "sectionId": "S010",
+   "type": "text",
+   "order": 18,
+   "page": 12,
+   "bbox": [
+    62.36,
+    89.21,
+    282.86,
+    99.71
+   ],
+   "text": "件号采用六位数字编码，前两位表示产品类别。"
+  },
+  {
+   "blockId": "B020",
+   "sectionId": "S011",
+   "type": "text",
+   "order": 19,
+   "page": 13,
+   "bbox": [
+    62.36,
+    89.21,
+    272.36,
+    99.71
+   ],
+   "text": "每个机载软件件号关联唯一的机载设备件号。"
+  },
+  {
+   "blockId": "B021",
+   "sectionId": "S012",
+   "type": "text",
+   "order": 20,
+   "page": 14,
+   "bbox": [
+    62.36,
+    89.21,
+    261.86,
+    99.71
+   ],
+   "text": "本章规定工程更改与偏离超差的控制要求。"
+  },
+  {
+   "blockId": "B022",
+   "sectionId": "S013",
+   "type": "text",
+   "order": 21,
+   "page": 15,
+   "bbox": [
+    62.36,
+    89.21,
+    354.07,
+    99.71
+   ],
+   "text": "工程更改分为 I 类和 II 类，分类依据对产品标识号的影响程度。"
+  },
+  {
+   "blockId": "B023",
+   "sectionId": "S014",
+   "type": "text",
+   "order": 22,
+   "page": 16,
+   "bbox": [
+    62.36,
+    89.21,
+    374.65,
+    99.71
+   ],
+   "text": "供应商与COMAC之间的工程更改按接口控制文件规定的时限传递。"
+  },
+  {
+   "blockId": "B024",
+   "sectionId": "S015",
+   "type": "text",
+   "order": 23,
+   "page": 17,
+   "bbox": [
+    62.36,
+    89.21,
+    360.18,
+    99.71
+   ],
+   "text": "更改评估由质量部组织相关专业开展，评估结论提交 CCB 决策。"
+  },
+  {
+   "blockId": "B025",
+   "sectionId": "S016",
+   "type": "text",
+   "order": 24,
+   "page": 18,
+   "bbox": [
+    62.36,
+    89.21,
+    389.51,
+    99.71
+   ],
+   "text": "CCB 成员包括设计、工艺、质量、项目代表，决策采用一致同意原则。"
+  },
+  {
+   "blockId": "B026",
+   "sectionId": "S017",
+   "type": "text",
+   "order": 25,
+   "page": 19,
+   "bbox": [
+    62.36,
+    89.21,
+    272.36,
+    99.71
+   ],
+   "text": "本章规定构型文件的收集、发放与归档要求。"
+  },
+  {
+   "blockId": "B027",
+   "sectionId": "S018",
+   "type": "text",
+   "order": 26,
+   "page": 20,
+   "bbox": [
+    62.36,
+    89.21,
+    261.86,
+    99.71
+   ],
+   "text": "构型文件在节点完成后五个工作日内归档。"
+  },
+  {
+   "blockId": "B028",
+   "sectionId": "S019",
+   "type": "text",
+   "order": 27,
+   "page": 21,
+   "bbox": [
+    62.36,
+    89.21,
+    303.86,
+    99.71
+   ],
+   "text": "通过构型管理平台按件号、版本、更改号组合检索。"
+  },
+  {
+   "blockId": "B029",
+   "sectionId": "S020",
+   "type": "text",
+   "order": 28,
+   "page": 22,
+   "bbox": [
+    62.36,
+    89.21,
+    303.86,
+    99.71
+   ],
+   "text": "本章规定功能构型审核与物理构型审核的实施要求。"
+  },
+  {
+   "blockId": "B030",
+   "sectionId": "S021",
+   "type": "text",
+   "order": 29,
+   "page": 23,
+   "bbox": [
+    62.36,
+    89.21,
+    240.86,
+    99.71
+   ],
+   "text": "功能构型审核在产品设计冻结后进行。"
+  },
+  {
+   "blockId": "B031",
+   "sectionId": "S022",
+   "type": "text",
+   "order": 30,
+   "page": 24,
+   "bbox": [
+    62.36,
+    89.21,
+    240.86,
+    99.71
+   ],
+   "text": "物理构型审核在首件检验合格后进行。"
+  },
+  {
+   "blockId": "B032",
+   "sectionId": "S023",
+   "type": "text",
+   "order": 31,
+   "page": 25,
+   "bbox": [
+    62.36,
+    89.21,
+    219.86,
+    99.71
+   ],
+   "text": "内部构型审核每年度不少于一次。"
+  },
+  {
+   "blockId": "B033",
+   "sectionId": "S024",
+   "type": "text",
+   "order": 32,
+   "page": 26,
+   "bbox": [
+    62.36,
+    89.21,
+    251.36,
+    99.71
+   ],
+   "text": "本章规定对次级供应商构型管理的要求。"
+  },
+  {
+   "blockId": "B034",
+   "sectionId": "S025",
+   "type": "text",
+   "order": 33,
+   "page": 27,
+   "bbox": [
+    62.36,
+    89.21,
+    290.92,
+    99.71
+   ],
+   "text": "本产品涉及的次级供应商及其供货范围见附录 B。"
+  },
+  {
+   "blockId": "B035",
+   "sectionId": "S026",
+   "type": "text",
+   "order": 34,
+   "page": 28,
+   "bbox": [
+    62.36,
+    89.21,
+    355.33,
+    99.71
+   ],
+   "text": "次级供应商件号统一转化为本供应商件号，对应关系见附录 C。"
+  },
+  {
+   "blockId": "B036",
+   "sectionId": "S027",
+   "type": "text",
+   "order": 35,
+   "page": 29,
+   "bbox": [
+    62.36,
+    89.21,
+    335.36,
+    99.71
+   ],
+   "text": "本产品不含第三方成品软件，全部软件由供应商自行开发。"
+  },
+  {
+   "blockId": "B037",
+   "sectionId": "S029",
+   "type": "text",
+   "order": 36,
+   "page": 30,
+   "bbox": [
+    62.36,
+    89.21,
+    179.01,
+    139.71
+   ],
+   "text": "附录 A 构型文件清单。\n附录 B 次级供应商清单。\n附录 C 件号对应关系表。"
+  }
+ ],
+ "assets": [],
+ "warnings": [
+  {
+   "code": "TOC_SKIPPED",
+   "message": "第 2 页排除目录标题 1 行、目录条目 29 行；同页其余内容按正文保留",
+   "page": 2
+  }
+ ]
+}

@@ -1,0 +1,467 @@
+{
+ "schemaVersion": 1,
+ "requestId": "req-cmp-ai-fill-05-t1",
+ "sourceTree": [
+  {
+   "sectionId": "S001",
+   "number": "1",
+   "title": "概述",
+   "children": [
+    {
+     "sectionId": "S002",
+     "number": "1.1",
+     "title": "适用范围",
+     "children": []
+    },
+    {
+     "sectionId": "S003",
+     "number": "1.2",
+     "title": "术语与缩略语",
+     "children": []
+    },
+    {
+     "sectionId": "S004",
+     "number": "1.3",
+     "title": "引用文件",
+     "children": []
+    }
+   ]
+  },
+  {
+   "sectionId": "S005",
+   "number": "2",
+   "title": "构型管理组织",
+   "children": [
+    {
+     "sectionId": "S006",
+     "number": "2.1",
+     "title": "组织体系",
+     "children": []
+    },
+    {
+     "sectionId": "S007",
+     "number": "2.2",
+     "title": "角色职责与接口",
+     "children": []
+    }
+   ]
+  },
+  {
+   "sectionId": "S008",
+   "number": "3",
+   "title": "构型标识",
+   "children": [
+    {
+     "sectionId": "S009",
+     "number": "3.1",
+     "title": "产品标识号",
+     "children": []
+    },
+    {
+     "sectionId": "S010",
+     "number": "3.2",
+     "title": "编号规则",
+     "children": []
+    },
+    {
+     "sectionId": "S011",
+     "number": "3.3",
+     "title": "软件件号与设备件号关联",
+     "children": []
+    }
+   ]
+  },
+  {
+   "sectionId": "S012",
+   "number": "4",
+   "title": "构型控制",
+   "children": [
+    {
+     "sectionId": "S013",
+     "number": "4.1",
+     "title": "更改分类",
+     "children": []
+    },
+    {
+     "sectionId": "S014",
+     "number": "4.2",
+     "title": "更改传递流程",
+     "children": []
+    },
+    {
+     "sectionId": "S015",
+     "number": "4.3",
+     "title": "更改评估的组织",
+     "children": []
+    },
+    {
+     "sectionId": "S016",
+     "number": "4.4",
+     "title": "更改决策机制",
+     "children": []
+    }
+   ]
+  },
+  {
+   "sectionId": "S017",
+   "number": "5",
+   "title": "构型纪实",
+   "children": [
+    {
+     "sectionId": "S018",
+     "number": "5.1",
+     "title": "文件收集与归档",
+     "children": []
+    },
+    {
+     "sectionId": "S019",
+     "number": "5.2",
+     "title": "数据查询与追溯",
+     "children": []
+    }
+   ]
+  },
+  {
+   "sectionId": "S020",
+   "number": "6",
+   "title": "构型审核",
+   "children": [
+    {
+     "sectionId": "S021",
+     "number": "6.1",
+     "title": "功能构型审核",
+     "children": []
+    },
+    {
+     "sectionId": "S022",
+     "number": "6.2",
+     "title": "物理构型审核",
+     "children": []
+    },
+    {
+     "sectionId": "S023",
+     "number": "6.3",
+     "title": "审核周期",
+     "children": []
+    }
+   ]
+  },
+  {
+   "sectionId": "S024",
+   "number": "7",
+   "title": "次级供应商构型管理",
+   "children": [
+    {
+     "sectionId": "S025",
+     "number": "7.1",
+     "title": "次级供应商清单",
+     "children": []
+    },
+    {
+     "sectionId": "S026",
+     "number": "7.2",
+     "title": "次级供应商件号转化",
+     "children": []
+    },
+    {
+     "sectionId": "S027",
+     "number": "7.3",
+     "title": "第三方软件说明",
+     "children": []
+    },
+    {
+     "sectionId": "S028",
+     "number": "7.4",
+     "title": "待补充章节",
+     "children": []
+    }
+   ]
+  },
+  {
+   "sectionId": "S029",
+   "number": "8",
+   "title": "附录",
+   "children": []
+  }
+ ],
+ "formalTree": [
+  {
+   "groupId": "CMP-G01",
+   "number": "A.1",
+   "title": "A.1 概述",
+   "children": [
+    {
+     "propertyId": "CMP-REQ-0001",
+     "title": "目的和范围"
+    },
+    {
+     "propertyId": "CMP-REQ-0002",
+     "title": "工作包内容"
+    },
+    {
+     "propertyId": "CMP-REQ-0003",
+     "title": "引用文件、参考标准、适用于本项目的构型管理文件清单"
+    },
+    {
+     "propertyId": "CMP-REQ-0004",
+     "title": "术语定义和缩略语"
+    }
+   ]
+  },
+  {
+   "groupId": "CMP-G02",
+   "number": "A.2",
+   "title": "A.2 构型管理组织",
+   "children": [
+    {
+     "propertyId": "CMP-REQ-0005",
+     "title": "供应商内部的构型管理组织体系（推荐用图表明层级关系），每个角色的职责以及与COMAC之间的接口"
+    }
+   ]
+  },
+  {
+   "groupId": "CMP-G03",
+   "number": "A.3",
+   "title": "A.3 软件构型管理环境",
+   "children": [
+    {
+     "propertyId": "CMP-REQ-0006",
+     "title": "软件构型管理工具"
+    },
+    {
+     "propertyId": "CMP-REQ-0007",
+     "title": "软件构型管理方法和程序"
+    },
+    {
+     "propertyId": "CMP-REQ-0008",
+     "title": "标准"
+    }
+   ]
+  },
+  {
+   "groupId": "CMP-G04",
+   "number": "A.4",
+   "title": "A.4 构型标识",
+   "children": [
+    {
+     "propertyId": "CMP-REQ-0009",
+     "title": "唯一标识产品构型的方式（如件号、件号加版本（或更改号）组合、图号加版本（或更改号）组合等）"
+    },
+    {
+     "propertyId": "CMP-REQ-0010",
+     "title": "产品标识号编号规则（包括件号、版本、更改号等），以及每位代码的含义和变化规律"
+    },
+    {
+     "propertyId": "CMP-REQ-0011",
+     "title": "互换性和替换性的分类和判断原则"
+    },
+    {
+     "propertyId": "CMP-REQ-0012",
+     "title": "构型文件（产品规范、接口控制文件、ATP、QTP、图样/数模、细目表、超差、使用手册等）的编号类型和规则，并给出作为产品直接生产依据的数据类型（如数模、细目表、更改单等）"
+    },
+    {
+     "propertyId": "CMP-REQ-0013",
+     "title": "机载软件标识号与其对应机载设备标识号之间的关联关系"
+    },
+    {
+     "propertyId": "CMP-REQ-0014",
+     "title": "图号/ATP编号与产品构型的关系，即一份图纸/ATP仅包含一个产品的构型还是包含多个产品的构型"
+    },
+    {
+     "propertyId": "CMP-REQ-0015",
+     "title": "举例说明有效性的类型、表达方式和管理规则"
+    },
+    {
+     "propertyId": "CMP-REQ-0016",
+     "title": "实物标识方法，给出标记、铭牌的示例"
+    },
+    {
+     "propertyId": "CMP-REQ-0017",
+     "title": "对有使用要求或使用限制的产品/设备标识方法"
+    },
+    {
+     "propertyId": "CMP-REQ-0018",
+     "title": "构型项的划分原则"
+    },
+    {
+     "propertyId": "CMP-REQ-0019",
+     "title": "产品结构的建立和维护原则"
+    },
+    {
+     "propertyId": "CMP-REQ-0020",
+     "title": "件号、图号、ATP编号、QTP编号之间的对应关系"
+    },
+    {
+     "propertyId": "CMP-REQ-0021",
+     "title": "内部建立的基线种类、建立基线的节点，纳入基线的产品构型信息和对应的构型文件"
+    },
+    {
+     "propertyId": "CMP-REQ-0022",
+     "title": "不同阶段构型标识规则的差异（例如产品研制阶段和批生产阶段）"
+    },
+    {
+     "propertyId": "CMP-REQ-0023",
+     "title": "产品构型信息的发放过程"
+    }
+   ]
+  },
+  {
+   "groupId": "CMP-G05",
+   "number": "A.5",
+   "title": "A.5构型控制",
+   "children": [
+    {
+     "propertyId": "CMP-REQ-0024",
+     "title": "工程更改的分类及分类原则"
+    },
+    {
+     "propertyId": "CMP-REQ-0025",
+     "title": "不同类别更改对产品标识号、图纸/数模标识号、文件标识号的影响，发生更改后的标识变化规则，示例"
+    },
+    {
+     "propertyId": "CMP-REQ-0026",
+     "title": "零件更改后再标识决策逻辑"
+    },
+    {
+     "propertyId": "CMP-REQ-0027",
+     "title": "供应商与COMAC之间工程更改传递的流程，以及供应商的工程更改控制程序，包括详细的控制流程和影响到与COMAC协定的接口时的控制流程；"
+    },
+    {
+     "propertyId": "CMP-REQ-0028",
+     "title": "更改控制相关表单的模板/样例；"
+    },
+    {
+     "propertyId": "CMP-REQ-0029",
+     "title": "工程更改评估程序，包括确保工程更改评估全面的方法；"
+    },
+    {
+     "propertyId": "CMP-REQ-0030",
+     "title": "工程更改的决策组织、决策机制和准则；"
+    },
+    {
+     "propertyId": "CMP-REQ-0031",
+     "title": "工程更改落实程序，包括工程更改状态监控方法和更改完整性落实程序"
+    },
+    {
+     "propertyId": "CMP-REQ-0032",
+     "title": "偏离和超差的处理程序，包括处理流程图、批准机构等；"
+    },
+    {
+     "propertyId": "CMP-REQ-0033",
+     "title": "保证接口构型控制遵循COMAC要求所采取的措施；"
+    },
+    {
+     "propertyId": "CMP-REQ-0034",
+     "title": "更改执行有效性的确定原则，已交付产品落实更改的操作程序；"
+    },
+    {
+     "propertyId": "CMP-REQ-0035",
+     "title": "不同阶段构型控制规则的差异（例如产品研制阶段和批生产阶段）"
+    },
+    {
+     "propertyId": "CMP-REQ-0036",
+     "title": "产品问题报告的内容和标识规则、问题报告产生的时机、关闭问题报告的方法以及与构型控制活动的关系等"
+    },
+    {
+     "propertyId": "CMP-REQ-0037",
+     "title": "软件构型管理过程之间的转换准则"
+    },
+    {
+     "propertyId": "CMP-REQ-0038",
+     "title": "软件库控制的相关要求和流程等"
+    },
+    {
+     "propertyId": "CMP-REQ-0039",
+     "title": "软件加载控制的相关要求和程序"
+    },
+    {
+     "propertyId": "CMP-REQ-0040",
+     "title": "软件全生命周期环境控制的相关要求和程序"
+    },
+    {
+     "propertyId": "CMP-REQ-0041",
+     "title": "软件全生命周期CC1和CC2资料控制的相关要求和程序"
+    }
+   ]
+  },
+  {
+   "groupId": "CMP-G06",
+   "number": "A.5",
+   "title": "A.5 构型纪实",
+   "children": [
+    {
+     "propertyId": "CMP-REQ-0042",
+     "title": "对各类构型文件的收集、记录、发放和归档的方法"
+    },
+    {
+     "propertyId": "CMP-REQ-0043",
+     "title": "对各类数据的查询、检索和追溯的方法"
+    },
+    {
+     "propertyId": "CMP-REQ-0044",
+     "title": "构型管理类问题记录、处理的程序"
+    },
+    {
+     "propertyId": "CMP-REQ-0045",
+     "title": "构型管理平台或者工具的介绍"
+    }
+   ]
+  },
+  {
+   "groupId": "CMP-G07",
+   "number": "A.6",
+   "title": "A.6构型审核",
+   "children": [
+    {
+     "propertyId": "CMP-REQ-0046",
+     "title": "功能构型审核的主要活动以及计划"
+    },
+    {
+     "propertyId": "CMP-REQ-0047",
+     "title": "物理构型审核的主要活动以及计划"
+    },
+    {
+     "propertyId": "CMP-REQ-0048",
+     "title": "构型审核的程序和周期"
+    }
+   ]
+  },
+  {
+   "groupId": "CMP-G08",
+   "number": "A.7",
+   "title": "A.7 软件构型管理生命周期数据",
+   "children": []
+  },
+  {
+   "groupId": "CMP-G09",
+   "number": "A.8",
+   "title": "A.8 次级供应商构型管理",
+   "children": [
+    {
+     "propertyId": "CMP-REQ-0049",
+     "title": "次级供应商的名称和提供的产品清单"
+    },
+    {
+     "propertyId": "CMP-REQ-0050",
+     "title": "次级供应商提交的产品的件号是否转化为供应商的件号（需要明确给出结论），如转化，给出对应关系；如不转化，需详细介绍次级供应商包括件号在内的产品标识规则；"
+    },
+    {
+     "propertyId": "CMP-REQ-0051",
+     "title": "次级供应商提交的图纸/数模/文件，提交COMAC时是否转化为供应商的编号（需要明确给出结论），如转化，给出对应关系；如不转化，需要详细给出次级供应商提交的图纸/数模/文件的编号规则；"
+    },
+    {
+     "propertyId": "CMP-REQ-0052",
+     "title": "次级供应商提交的实物发运COMAC时，给出实物上的标记标牌的样式"
+    },
+    {
+     "propertyId": "CMP-REQ-0053",
+     "title": "描述对次级供应商构型控制规则，包括和子供应商之间的工程更改控制流程图（以附录形式给出）和相关要求、问题报告和偏离超差让步的相关要求和程序等"
+    },
+    {
+     "propertyId": "CMP-REQ-0054",
+     "title": "针对子供应商构型记实和构型审核的相关要求"
+    }
+   ]
+  }
+ ]
+}

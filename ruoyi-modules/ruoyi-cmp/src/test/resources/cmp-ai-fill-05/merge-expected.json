@@ -1,0 +1,1213 @@
+{
+ "task": "TASK-CMP-AI-FILL-05",
+ "note": "参考归并器（T1 规格）输出。T3 实现必须对同一输入复现各场景的逐项最终状态与计数。占用一律按直属 blockId 判定（r4）：候选块集合先算跨条目交集，再决定草稿。",
+ "mergeRule": [
+  "预检剔除：目录外条目、未知 section、重复决策、非法枚举、MANUAL 带来源 ID 先剔除，不参与占用统计（不挤占合法建议）",
+  "先保护：已有保存/人工草稿优先保留；保护占用的章节经直属块映射展开为占用块集合",
+  "冲突先判定且与顺序无关，按直属 blockId：同一直属块被 ≥2 个候选条目覆盖 → 全部转人工（不同章节共享同块同样命中）",
+  "候选块属保护占用块 → 转人工（PROTECTED_OCCUPIED）；候选章节无直属块 → EMPTY_SECTION",
+  "遗漏规则（NO_AI_DECISION → 待人工）仅作用于未被保护项",
+  "决策数、未返回数、最终各态数量分别统计"
+ ],
+ "scenarioA": {
+  "name": "无已有状态（落盘 ok 响应，真实块映射）",
+  "prior": {},
+  "priorOccupancy": {},
+  "counts": {
+   "SAVED": 0,
+   "MANUAL_DRAFT": 0,
+   "AI_FILLED": 13,
+   "MANUAL_REQUIRED": 41,
+   "aiDecisions": 20,
+   "omittedNoDecision": 34,
+   "illegalDecisions": 1
+  },
+  "rejections": [
+   {
+    "propertyId": "CMP-REQ-0028",
+    "reason": "EMPTY_SECTION",
+    "sectionId": "S028"
+   }
+  ],
+  "finalStates": {
+   "CMP-REQ-0001": "AI_FILLED",
+   "CMP-REQ-0002": "MANUAL_REQUIRED",
+   "CMP-REQ-0003": "AI_FILLED",
+   "CMP-REQ-0004": "AI_FILLED",
+   "CMP-REQ-0005": "AI_FILLED",
+   "CMP-REQ-0006": "MANUAL_REQUIRED",
+   "CMP-REQ-0007": "MANUAL_REQUIRED",
+   "CMP-REQ-0008": "MANUAL_REQUIRED",
+   "CMP-REQ-0009": "MANUAL_REQUIRED",
+   "CMP-REQ-0010": "AI_FILLED",
+   "CMP-REQ-0011": "MANUAL_REQUIRED",
+   "CMP-REQ-0012": "MANUAL_REQUIRED",
+   "CMP-REQ-0013": "MANUAL_REQUIRED",
+   "CMP-REQ-0014": "MANUAL_REQUIRED",
+   "CMP-REQ-0015": "MANUAL_REQUIRED",
+   "CMP-REQ-0016": "MANUAL_REQUIRED",
+   "CMP-REQ-0017": "MANUAL_REQUIRED",
+   "CMP-REQ-0018": "MANUAL_REQUIRED",
+   "CMP-REQ-0019": "MANUAL_REQUIRED",
+   "CMP-REQ-0020": "MANUAL_REQUIRED",
+   "CMP-REQ-0021": "MANUAL_REQUIRED",
+   "CMP-REQ-0022": "MANUAL_REQUIRED",
+   "CMP-REQ-0023": "MANUAL_REQUIRED",
+   "CMP-REQ-0024": "AI_FILLED",
+   "CMP-REQ-0025": "MANUAL_REQUIRED",
+   "CMP-REQ-0026": "MANUAL_REQUIRED",
+   "CMP-REQ-0027": "AI_FILLED",
+   "CMP-REQ-0028": "MANUAL_REQUIRED",
+   "CMP-REQ-0029": "MANUAL_REQUIRED",
+   "CMP-REQ-0030": "AI_FILLED",
+   "CMP-REQ-0031": "MANUAL_REQUIRED",
+   "CMP-REQ-0032": "MANUAL_REQUIRED",
+   "CMP-REQ-0033": "MANUAL_REQUIRED",
+   "CMP-REQ-0034": "MANUAL_REQUIRED",
+   "CMP-REQ-0035": "MANUAL_REQUIRED",
+   "CMP-REQ-0036": "MANUAL_REQUIRED",
+   "CMP-REQ-0037": "MANUAL_REQUIRED",
+   "CMP-REQ-0038": "MANUAL_REQUIRED",
+   "CMP-REQ-0039": "MANUAL_REQUIRED",
+   "CMP-REQ-0040": "MANUAL_REQUIRED",
+   "CMP-REQ-0041": "MANUAL_REQUIRED",
+   "CMP-REQ-0042": "AI_FILLED",
+   "CMP-REQ-0043": "AI_FILLED",
+   "CMP-REQ-0044": "MANUAL_REQUIRED",
+   "CMP-REQ-0045": "MANUAL_REQUIRED",
+   "CMP-REQ-0046": "AI_FILLED",
+   "CMP-REQ-0047": "AI_FILLED",
+   "CMP-REQ-0048": "MANUAL_REQUIRED",
+   "CMP-REQ-0049": "AI_FILLED",
+   "CMP-REQ-0050": "MANUAL_REQUIRED",
+   "CMP-REQ-0051": "MANUAL_REQUIRED",
+   "CMP-REQ-0052": "MANUAL_REQUIRED",
+   "CMP-REQ-0053": "MANUAL_REQUIRED",
+   "CMP-REQ-0054": "MANUAL_REQUIRED"
+  }
+ },
+ "scenarioB": {
+  "name": "含一个已有保存 + 一个人工草稿（落盘 ok 响应，真实块映射）",
+  "prior": {
+   "CMP-REQ-0001": "SAVED",
+   "CMP-REQ-0004": "MANUAL_DRAFT"
+  },
+  "priorOccupancy": {
+   "CMP-REQ-0001": [
+    "S002"
+   ],
+   "CMP-REQ-0004": [
+    "S003"
+   ]
+  },
+  "counts": {
+   "SAVED": 1,
+   "MANUAL_DRAFT": 1,
+   "AI_FILLED": 11,
+   "MANUAL_REQUIRED": 41,
+   "aiDecisions": 20,
+   "omittedNoDecision": 34,
+   "illegalDecisions": 1
+  },
+  "rejections": [
+   {
+    "propertyId": "CMP-REQ-0028",
+    "reason": "EMPTY_SECTION",
+    "sectionId": "S028"
+   }
+  ],
+  "finalStates": {
+   "CMP-REQ-0001": "SAVED",
+   "CMP-REQ-0002": "MANUAL_REQUIRED",
+   "CMP-REQ-0003": "AI_FILLED",
+   "CMP-REQ-0004": "MANUAL_DRAFT",
+   "CMP-REQ-0005": "AI_FILLED",
+   "CMP-REQ-0006": "MANUAL_REQUIRED",
+   "CMP-REQ-0007": "MANUAL_REQUIRED",
+   "CMP-REQ-0008": "MANUAL_REQUIRED",
+   "CMP-REQ-0009": "MANUAL_REQUIRED",
+   "CMP-REQ-0010": "AI_FILLED",
+   "CMP-REQ-0011": "MANUAL_REQUIRED",
+   "CMP-REQ-0012": "MANUAL_REQUIRED",
+   "CMP-REQ-0013": "MANUAL_REQUIRED",
+   "CMP-REQ-0014": "MANUAL_REQUIRED",
+   "CMP-REQ-0015": "MANUAL_REQUIRED",
+   "CMP-REQ-0016": "MANUAL_REQUIRED",
+   "CMP-REQ-0017": "MANUAL_REQUIRED",
+   "CMP-REQ-0018": "MANUAL_REQUIRED",
+   "CMP-REQ-0019": "MANUAL_REQUIRED",
+   "CMP-REQ-0020": "MANUAL_REQUIRED",
+   "CMP-REQ-0021": "MANUAL_REQUIRED",
+   "CMP-REQ-0022": "MANUAL_REQUIRED",
+   "CMP-REQ-0023": "MANUAL_REQUIRED",
+   "CMP-REQ-0024": "AI_FILLED",
+   "CMP-REQ-0025": "MANUAL_REQUIRED",
+   "CMP-REQ-0026": "MANUAL_REQUIRED",
+   "CMP-REQ-0027": "AI_FILLED",
+   "CMP-REQ-0028": "MANUAL_REQUIRED",
+   "CMP-REQ-0029": "MANUAL_REQUIRED",
+   "CMP-REQ-0030": "AI_FILLED",
+   "CMP-REQ-0031": "MANUAL_REQUIRED",
+   "CMP-REQ-0032": "MANUAL_REQUIRED",
+   "CMP-REQ-0033": "MANUAL_REQUIRED",
+   "CMP-REQ-0034": "MANUAL_REQUIRED",
+   "CMP-REQ-0035": "MANUAL_REQUIRED",
+   "CMP-REQ-0036": "MANUAL_REQUIRED",
+   "CMP-REQ-0037": "MANUAL_REQUIRED",
+   "CMP-REQ-0038": "MANUAL_REQUIRED",
+   "CMP-REQ-0039": "MANUAL_REQUIRED",
+   "CMP-REQ-0040": "MANUAL_REQUIRED",
+   "CMP-REQ-0041": "MANUAL_REQUIRED",
+   "CMP-REQ-0042": "AI_FILLED",
+   "CMP-REQ-0043": "AI_FILLED",
+   "CMP-REQ-0044": "MANUAL_REQUIRED",
+   "CMP-REQ-0045": "MANUAL_REQUIRED",
+   "CMP-REQ-0046": "AI_FILLED",
+   "CMP-REQ-0047": "AI_FILLED",
+   "CMP-REQ-0048": "MANUAL_REQUIRED",
+   "CMP-REQ-0049": "AI_FILLED",
+   "CMP-REQ-0050": "MANUAL_REQUIRED",
+   "CMP-REQ-0051": "MANUAL_REQUIRED",
+   "CMP-REQ-0052": "MANUAL_REQUIRED",
+   "CMP-REQ-0053": "MANUAL_REQUIRED",
+   "CMP-REQ-0054": "MANUAL_REQUIRED"
+  }
+ },
+ "scenarioC": {
+  "name": "块级占用冲突（合成块映射：S002/S003 共享 B001）",
+  "syntheticBlockMap": {
+   "S002": [
+    "B001"
+   ],
+   "S003": [
+    "B001"
+   ],
+   "S004": [
+    "B004"
+   ],
+   "S010": [
+    "B004"
+   ],
+   "S021": [
+    "B021"
+   ],
+   "S006": [
+    "B006"
+   ],
+   "S007": [
+    "B007"
+   ],
+   "S009": [
+    "B009"
+   ],
+   "S028": []
+  },
+  "decisions": [
+   {
+    "propertyId": "CMP-REQ-0001",
+    "decision": "MATCHED",
+    "sectionIds": [
+     "S002"
+    ],
+    "reasonCode": "CLEAR_TITLE_MATCH"
+   },
+   {
+    "propertyId": "CMP-REQ-0004",
+    "decision": "MATCHED",
+    "sectionIds": [
+     "S003"
+    ],
+    "reasonCode": "CLEAR_TITLE_MATCH"
+   },
+   {
+    "propertyId": "CMP-REQ-0010",
+    "decision": "MATCHED",
+    "sectionIds": [
+     "S002"
+    ],
+    "reasonCode": "CLEAR_TITLE_MATCH"
+   },
+   {
+    "propertyId": "CMP-REQ-0017",
+    "decision": "MATCHED",
+    "sectionIds": [
+     "S009"
+    ],
+    "reasonCode": "CLEAR_TITLE_MATCH"
+   },
+   {
+    "propertyId": "CMP-REQ-0003",
+    "decision": "MATCHED",
+    "sectionIds": [
+     "S021"
+    ],
+    "reasonCode": "CLEAR_TITLE_MATCH"
+   },
+   {
+    "propertyId": "CMP-REQ-0006",
+    "decision": "MATCHED",
+    "sectionIds": [
+     "S004"
+    ],
+    "reasonCode": "CLEAR_TITLE_MATCH"
+   },
+   {
+    "propertyId": "CMP-REQ-0024",
+    "decision": "MATCHED",
+    "sectionIds": [
+     "S010"
+    ],
+    "reasonCode": "CLEAR_TITLE_MATCH"
+   },
+   {
+    "propertyId": "CMP-REQ-0005",
+    "decision": "MATCHED",
+    "sectionIds": [
+     "S006",
+     "S007"
+    ],
+    "reasonCode": "CLEAR_TITLE_MATCH"
+   },
+   {
+    "propertyId": "CMP-REQ-0028",
+    "decision": "MATCHED",
+    "sectionIds": [
+     "S028"
+    ],
+    "reasonCode": "CLEAR_TITLE_MATCH"
+   }
+  ],
+  "prior": {
+   "CMP-REQ-0001": "SAVED",
+   "CMP-REQ-0002": "MANUAL_DRAFT"
+  },
+  "priorOccupancy": {
+   "CMP-REQ-0001": [
+    "S002"
+   ],
+   "CMP-REQ-0002": [
+    "S009"
+   ]
+  },
+  "counts": {
+   "SAVED": 1,
+   "MANUAL_DRAFT": 1,
+   "AI_FILLED": 2,
+   "MANUAL_REQUIRED": 50,
+   "aiDecisions": 9,
+   "omittedNoDecision": 44,
+   "illegalDecisions": 4
+  },
+  "rejections": [
+   {
+    "propertyId": "CMP-REQ-0004",
+    "reason": "CONTENT_CONFLICT",
+    "blockId": "B001",
+    "detail": "PROTECTED_OCCUPIED"
+   },
+   {
+    "propertyId": "CMP-REQ-0006",
+    "reason": "CONTENT_CONFLICT",
+    "blockId": "B004",
+    "detail": "MULTI_CLAIM"
+   },
+   {
+    "propertyId": "CMP-REQ-0010",
+    "reason": "CONTENT_CONFLICT",
+    "blockId": "B001",
+    "detail": "PROTECTED_OCCUPIED"
+   },
+   {
+    "propertyId": "CMP-REQ-0017",
+    "reason": "CONTENT_CONFLICT",
+    "blockId": "B009",
+    "detail": "PROTECTED_OCCUPIED"
+   },
+   {
+    "propertyId": "CMP-REQ-0024",
+    "reason": "CONTENT_CONFLICT",
+    "blockId": "B004",
+    "detail": "MULTI_CLAIM"
+   },
+   {
+    "propertyId": "CMP-REQ-0028",
+    "reason": "EMPTY_SECTION",
+    "sectionId": "S028"
+   }
+  ],
+  "finalStates": {
+   "CMP-REQ-0001": "SAVED",
+   "CMP-REQ-0002": "MANUAL_DRAFT",
+   "CMP-REQ-0003": "AI_FILLED",
+   "CMP-REQ-0004": "MANUAL_REQUIRED",
+   "CMP-REQ-0005": "AI_FILLED",
+   "CMP-REQ-0006": "MANUAL_REQUIRED",
+   "CMP-REQ-0007": "MANUAL_REQUIRED",
+   "CMP-REQ-0008": "MANUAL_REQUIRED",
+   "CMP-REQ-0009": "MANUAL_REQUIRED",
+   "CMP-REQ-0010": "MANUAL_REQUIRED",
+   "CMP-REQ-0011": "MANUAL_REQUIRED",
+   "CMP-REQ-0012": "MANUAL_REQUIRED",
+   "CMP-REQ-0013": "MANUAL_REQUIRED",
+   "CMP-REQ-0014": "MANUAL_REQUIRED",
+   "CMP-REQ-0015": "MANUAL_REQUIRED",
+   "CMP-REQ-0016": "MANUAL_REQUIRED",
+   "CMP-REQ-0017": "MANUAL_REQUIRED",
+   "CMP-REQ-0018": "MANUAL_REQUIRED",
+   "CMP-REQ-0019": "MANUAL_REQUIRED",
+   "CMP-REQ-0020": "MANUAL_REQUIRED",
+   "CMP-REQ-0021": "MANUAL_REQUIRED",
+   "CMP-REQ-0022": "MANUAL_REQUIRED",
+   "CMP-REQ-0023": "MANUAL_REQUIRED",
+   "CMP-REQ-0024": "MANUAL_REQUIRED",
+   "CMP-REQ-0025": "MANUAL_REQUIRED",
+   "CMP-REQ-0026": "MANUAL_REQUIRED",
+   "CMP-REQ-0027": "MANUAL_REQUIRED",
+   "CMP-REQ-0028": "MANUAL_REQUIRED",
+   "CMP-REQ-0029": "MANUAL_REQUIRED",
+   "CMP-REQ-0030": "MANUAL_REQUIRED",
+   "CMP-REQ-0031": "MANUAL_REQUIRED",
+   "CMP-REQ-0032": "MANUAL_REQUIRED",
+   "CMP-REQ-0033": "MANUAL_REQUIRED",
+   "CMP-REQ-0034": "MANUAL_REQUIRED",
+   "CMP-REQ-0035": "MANUAL_REQUIRED",
+   "CMP-REQ-0036": "MANUAL_REQUIRED",
+   "CMP-REQ-0037": "MANUAL_REQUIRED",
+   "CMP-REQ-0038": "MANUAL_REQUIRED",
+   "CMP-REQ-0039": "MANUAL_REQUIRED",
+   "CMP-REQ-0040": "MANUAL_REQUIRED",
+   "CMP-REQ-0041": "MANUAL_REQUIRED",
+   "CMP-REQ-0042": "MANUAL_REQUIRED",
+   "CMP-REQ-0043": "MANUAL_REQUIRED",
+   "CMP-REQ-0044": "MANUAL_REQUIRED",
+   "CMP-REQ-0045": "MANUAL_REQUIRED",
+   "CMP-REQ-0046": "MANUAL_REQUIRED",
+   "CMP-REQ-0047": "MANUAL_REQUIRED",
+   "CMP-REQ-0048": "MANUAL_REQUIRED",
+   "CMP-REQ-0049": "MANUAL_REQUIRED",
+   "CMP-REQ-0050": "MANUAL_REQUIRED",
+   "CMP-REQ-0051": "MANUAL_REQUIRED",
+   "CMP-REQ-0052": "MANUAL_REQUIRED",
+   "CMP-REQ-0053": "MANUAL_REQUIRED",
+   "CMP-REQ-0054": "MANUAL_REQUIRED"
+  },
+  "countsReversedOrder": {
+   "SAVED": 1,
+   "MANUAL_DRAFT": 1,
+   "AI_FILLED": 2,
+   "MANUAL_REQUIRED": 50,
+   "aiDecisions": 9,
+   "omittedNoDecision": 44,
+   "illegalDecisions": 4
+  },
+  "rejectionsReversedOrder": [
+   {
+    "propertyId": "CMP-REQ-0004",
+    "reason": "CONTENT_CONFLICT",
+    "blockId": "B001",
+    "detail": "PROTECTED_OCCUPIED"
+   },
+   {
+    "propertyId": "CMP-REQ-0006",
+    "reason": "CONTENT_CONFLICT",
+    "blockId": "B004",
+    "detail": "MULTI_CLAIM"
+   },
+   {
+    "propertyId": "CMP-REQ-0010",
+    "reason": "CONTENT_CONFLICT",
+    "blockId": "B001",
+    "detail": "PROTECTED_OCCUPIED"
+   },
+   {
+    "propertyId": "CMP-REQ-0017",
+    "reason": "CONTENT_CONFLICT",
+    "blockId": "B009",
+    "detail": "PROTECTED_OCCUPIED"
+   },
+   {
+    "propertyId": "CMP-REQ-0024",
+    "reason": "CONTENT_CONFLICT",
+    "blockId": "B004",
+    "detail": "MULTI_CLAIM"
+   },
+   {
+    "propertyId": "CMP-REQ-0028",
+    "reason": "EMPTY_SECTION",
+    "sectionId": "S028"
+   }
+  ],
+  "finalStatesReversedOrder": {
+   "CMP-REQ-0001": "SAVED",
+   "CMP-REQ-0002": "MANUAL_DRAFT",
+   "CMP-REQ-0003": "AI_FILLED",
+   "CMP-REQ-0004": "MANUAL_REQUIRED",
+   "CMP-REQ-0005": "AI_FILLED",
+   "CMP-REQ-0006": "MANUAL_REQUIRED",
+   "CMP-REQ-0007": "MANUAL_REQUIRED",
+   "CMP-REQ-0008": "MANUAL_REQUIRED",
+   "CMP-REQ-0009": "MANUAL_REQUIRED",
+   "CMP-REQ-0010": "MANUAL_REQUIRED",
+   "CMP-REQ-0011": "MANUAL_REQUIRED",
+   "CMP-REQ-0012": "MANUAL_REQUIRED",
+   "CMP-REQ-0013": "MANUAL_REQUIRED",
+   "CMP-REQ-0014": "MANUAL_REQUIRED",
+   "CMP-REQ-0015": "MANUAL_REQUIRED",
+   "CMP-REQ-0016": "MANUAL_REQUIRED",
+   "CMP-REQ-0017": "MANUAL_REQUIRED",
+   "CMP-REQ-0018": "MANUAL_REQUIRED",
+   "CMP-REQ-0019": "MANUAL_REQUIRED",
+   "CMP-REQ-0020": "MANUAL_REQUIRED",
+   "CMP-REQ-0021": "MANUAL_REQUIRED",
+   "CMP-REQ-0022": "MANUAL_REQUIRED",
+   "CMP-REQ-0023": "MANUAL_REQUIRED",
+   "CMP-REQ-0024": "MANUAL_REQUIRED",
+   "CMP-REQ-0025": "MANUAL_REQUIRED",
+   "CMP-REQ-0026": "MANUAL_REQUIRED",
+   "CMP-REQ-0027": "MANUAL_REQUIRED",
+   "CMP-REQ-0028": "MANUAL_REQUIRED",
+   "CMP-REQ-0029": "MANUAL_REQUIRED",
+   "CMP-REQ-0030": "MANUAL_REQUIRED",
+   "CMP-REQ-0031": "MANUAL_REQUIRED",
+   "CMP-REQ-0032": "MANUAL_REQUIRED",
+   "CMP-REQ-0033": "MANUAL_REQUIRED",
+   "CMP-REQ-0034": "MANUAL_REQUIRED",
+   "CMP-REQ-0035": "MANUAL_REQUIRED",
+   "CMP-REQ-0036": "MANUAL_REQUIRED",
+   "CMP-REQ-0037": "MANUAL_REQUIRED",
+   "CMP-REQ-0038": "MANUAL_REQUIRED",
+   "CMP-REQ-0039": "MANUAL_REQUIRED",
+   "CMP-REQ-0040": "MANUAL_REQUIRED",
+   "CMP-REQ-0041": "MANUAL_REQUIRED",
+   "CMP-REQ-0042": "MANUAL_REQUIRED",
+   "CMP-REQ-0043": "MANUAL_REQUIRED",
+   "CMP-REQ-0044": "MANUAL_REQUIRED",
+   "CMP-REQ-0045": "MANUAL_REQUIRED",
+   "CMP-REQ-0046": "MANUAL_REQUIRED",
+   "CMP-REQ-0047": "MANUAL_REQUIRED",
+   "CMP-REQ-0048": "MANUAL_REQUIRED",
+   "CMP-REQ-0049": "MANUAL_REQUIRED",
+   "CMP-REQ-0050": "MANUAL_REQUIRED",
+   "CMP-REQ-0051": "MANUAL_REQUIRED",
+   "CMP-REQ-0052": "MANUAL_REQUIRED",
+   "CMP-REQ-0053": "MANUAL_REQUIRED",
+   "CMP-REQ-0054": "MANUAL_REQUIRED"
+  }
+ },
+ "scenarioD": {
+  "name": "非法决策先剔除、不挤占合法建议（真实块映射）",
+  "decisions": [
+   {
+    "propertyId": "CMP-REQ-0003",
+    "decision": "MATCHED",
+    "sectionIds": [
+     "S004"
+    ],
+    "reasonCode": "CLEAR_TITLE_MATCH"
+   },
+   {
+    "propertyId": "CMP-REQ-9999",
+    "decision": "MATCHED",
+    "sectionIds": [
+     "S004"
+    ],
+    "reasonCode": "CLEAR_TITLE_MATCH"
+   },
+   {
+    "propertyId": "CMP-REQ-0004",
+    "decision": "MATCHED",
+    "sectionIds": [
+     "S003"
+    ],
+    "reasonCode": "CLEAR_TITLE_MATCH"
+   },
+   {
+    "propertyId": "CMP-REQ-0004",
+    "decision": "MATCHED",
+    "sectionIds": [
+     "S010"
+    ],
+    "reasonCode": "CLEAR_TITLE_MATCH"
+   }
+  ],
+  "prior": {},
+  "priorOccupancy": {},
+  "counts": {
+   "SAVED": 0,
+   "MANUAL_DRAFT": 0,
+   "AI_FILLED": 1,
+   "MANUAL_REQUIRED": 53,
+   "aiDecisions": 4,
+   "omittedNoDecision": 52,
+   "illegalDecisions": 2
+  },
+  "rejections": [
+   {
+    "propertyId": "CMP-REQ-9999",
+    "reason": "UNKNOWN_PROPERTY"
+   },
+   {
+    "propertyId": "CMP-REQ-0004",
+    "reason": "DUPLICATE_DECISION"
+   }
+  ],
+  "finalStates": {
+   "CMP-REQ-0001": "MANUAL_REQUIRED",
+   "CMP-REQ-0002": "MANUAL_REQUIRED",
+   "CMP-REQ-0003": "AI_FILLED",
+   "CMP-REQ-0004": "MANUAL_REQUIRED",
+   "CMP-REQ-0005": "MANUAL_REQUIRED",
+   "CMP-REQ-0006": "MANUAL_REQUIRED",
+   "CMP-REQ-0007": "MANUAL_REQUIRED",
+   "CMP-REQ-0008": "MANUAL_REQUIRED",
+   "CMP-REQ-0009": "MANUAL_REQUIRED",
+   "CMP-REQ-0010": "MANUAL_REQUIRED",
+   "CMP-REQ-0011": "MANUAL_REQUIRED",
+   "CMP-REQ-0012": "MANUAL_REQUIRED",
+   "CMP-REQ-0013": "MANUAL_REQUIRED",
+   "CMP-REQ-0014": "MANUAL_REQUIRED",
+   "CMP-REQ-0015": "MANUAL_REQUIRED",
+   "CMP-REQ-0016": "MANUAL_REQUIRED",
+   "CMP-REQ-0017": "MANUAL_REQUIRED",
+   "CMP-REQ-0018": "MANUAL_REQUIRED",
+   "CMP-REQ-0019": "MANUAL_REQUIRED",
+   "CMP-REQ-0020": "MANUAL_REQUIRED",
+   "CMP-REQ-0021": "MANUAL_REQUIRED",
+   "CMP-REQ-0022": "MANUAL_REQUIRED",
+   "CMP-REQ-0023": "MANUAL_REQUIRED",
+   "CMP-REQ-0024": "MANUAL_REQUIRED",
+   "CMP-REQ-0025": "MANUAL_REQUIRED",
+   "CMP-REQ-0026": "MANUAL_REQUIRED",
+   "CMP-REQ-0027": "MANUAL_REQUIRED",
+   "CMP-REQ-0028": "MANUAL_REQUIRED",
+   "CMP-REQ-0029": "MANUAL_REQUIRED",
+   "CMP-REQ-0030": "MANUAL_REQUIRED",
+   "CMP-REQ-0031": "MANUAL_REQUIRED",
+   "CMP-REQ-0032": "MANUAL_REQUIRED",
+   "CMP-REQ-0033": "MANUAL_REQUIRED",
+   "CMP-REQ-0034": "MANUAL_REQUIRED",
+   "CMP-REQ-0035": "MANUAL_REQUIRED",
+   "CMP-REQ-0036": "MANUAL_REQUIRED",
+   "CMP-REQ-0037": "MANUAL_REQUIRED",
+   "CMP-REQ-0038": "MANUAL_REQUIRED",
+   "CMP-REQ-0039": "MANUAL_REQUIRED",
+   "CMP-REQ-0040": "MANUAL_REQUIRED",
+   "CMP-REQ-0041": "MANUAL_REQUIRED",
+   "CMP-REQ-0042": "MANUAL_REQUIRED",
+   "CMP-REQ-0043": "MANUAL_REQUIRED",
+   "CMP-REQ-0044": "MANUAL_REQUIRED",
+   "CMP-REQ-0045": "MANUAL_REQUIRED",
+   "CMP-REQ-0046": "MANUAL_REQUIRED",
+   "CMP-REQ-0047": "MANUAL_REQUIRED",
+   "CMP-REQ-0048": "MANUAL_REQUIRED",
+   "CMP-REQ-0049": "MANUAL_REQUIRED",
+   "CMP-REQ-0050": "MANUAL_REQUIRED",
+   "CMP-REQ-0051": "MANUAL_REQUIRED",
+   "CMP-REQ-0052": "MANUAL_REQUIRED",
+   "CMP-REQ-0053": "MANUAL_REQUIRED",
+   "CMP-REQ-0054": "MANUAL_REQUIRED"
+  }
+ },
+ "scenarioE": {
+  "name": "decision/reasonCode/来源组合校验（r5，真实块映射）",
+  "decisions": [
+   {
+    "propertyId": "CMP-REQ-0001",
+    "decision": "MATCHED",
+    "sectionIds": [],
+    "reasonCode": "CLEAR_TITLE_MATCH"
+   },
+   {
+    "propertyId": "CMP-REQ-0003",
+    "decision": "MATCHED",
+    "sectionIds": [
+     "S004"
+    ],
+    "reasonCode": "AMBIGUOUS_TITLE"
+   },
+   {
+    "propertyId": "CMP-REQ-0046",
+    "decision": "MATCHED",
+    "sectionIds": [
+     "S021"
+    ],
+    "reasonCode": "CLEAR_TITLE_MATCH"
+   }
+  ],
+  "prior": {},
+  "priorOccupancy": {},
+  "counts": {
+   "SAVED": 0,
+   "MANUAL_DRAFT": 0,
+   "AI_FILLED": 1,
+   "MANUAL_REQUIRED": 53,
+   "aiDecisions": 3,
+   "omittedNoDecision": 51,
+   "illegalDecisions": 2
+  },
+  "rejections": [
+   {
+    "propertyId": "CMP-REQ-0001",
+    "reason": "MALFORMED_COMBINATION"
+   },
+   {
+    "propertyId": "CMP-REQ-0003",
+    "reason": "MALFORMED_COMBINATION"
+   }
+  ],
+  "finalStates": {
+   "CMP-REQ-0001": "MANUAL_REQUIRED",
+   "CMP-REQ-0002": "MANUAL_REQUIRED",
+   "CMP-REQ-0003": "MANUAL_REQUIRED",
+   "CMP-REQ-0004": "MANUAL_REQUIRED",
+   "CMP-REQ-0005": "MANUAL_REQUIRED",
+   "CMP-REQ-0006": "MANUAL_REQUIRED",
+   "CMP-REQ-0007": "MANUAL_REQUIRED",
+   "CMP-REQ-0008": "MANUAL_REQUIRED",
+   "CMP-REQ-0009": "MANUAL_REQUIRED",
+   "CMP-REQ-0010": "MANUAL_REQUIRED",
+   "CMP-REQ-0011": "MANUAL_REQUIRED",
+   "CMP-REQ-0012": "MANUAL_REQUIRED",
+   "CMP-REQ-0013": "MANUAL_REQUIRED",
+   "CMP-REQ-0014": "MANUAL_REQUIRED",
+   "CMP-REQ-0015": "MANUAL_REQUIRED",
+   "CMP-REQ-0016": "MANUAL_REQUIRED",
+   "CMP-REQ-0017": "MANUAL_REQUIRED",
+   "CMP-REQ-0018": "MANUAL_REQUIRED",
+   "CMP-REQ-0019": "MANUAL_REQUIRED",
+   "CMP-REQ-0020": "MANUAL_REQUIRED",
+   "CMP-REQ-0021": "MANUAL_REQUIRED",
+   "CMP-REQ-0022": "MANUAL_REQUIRED",
+   "CMP-REQ-0023": "MANUAL_REQUIRED",
+   "CMP-REQ-0024": "MANUAL_REQUIRED",
+   "CMP-REQ-0025": "MANUAL_REQUIRED",
+   "CMP-REQ-0026": "MANUAL_REQUIRED",
+   "CMP-REQ-0027": "MANUAL_REQUIRED",
+   "CMP-REQ-0028": "MANUAL_REQUIRED",
+   "CMP-REQ-0029": "MANUAL_REQUIRED",
+   "CMP-REQ-0030": "MANUAL_REQUIRED",
+   "CMP-REQ-0031": "MANUAL_REQUIRED",
+   "CMP-REQ-0032": "MANUAL_REQUIRED",
+   "CMP-REQ-0033": "MANUAL_REQUIRED",
+   "CMP-REQ-0034": "MANUAL_REQUIRED",
+   "CMP-REQ-0035": "MANUAL_REQUIRED",
+   "CMP-REQ-0036": "MANUAL_REQUIRED",
+   "CMP-REQ-0037": "MANUAL_REQUIRED",
+   "CMP-REQ-0038": "MANUAL_REQUIRED",
+   "CMP-REQ-0039": "MANUAL_REQUIRED",
+   "CMP-REQ-0040": "MANUAL_REQUIRED",
+   "CMP-REQ-0041": "MANUAL_REQUIRED",
+   "CMP-REQ-0042": "MANUAL_REQUIRED",
+   "CMP-REQ-0043": "MANUAL_REQUIRED",
+   "CMP-REQ-0044": "MANUAL_REQUIRED",
+   "CMP-REQ-0045": "MANUAL_REQUIRED",
+   "CMP-REQ-0046": "AI_FILLED",
+   "CMP-REQ-0047": "MANUAL_REQUIRED",
+   "CMP-REQ-0048": "MANUAL_REQUIRED",
+   "CMP-REQ-0049": "MANUAL_REQUIRED",
+   "CMP-REQ-0050": "MANUAL_REQUIRED",
+   "CMP-REQ-0051": "MANUAL_REQUIRED",
+   "CMP-REQ-0052": "MANUAL_REQUIRED",
+   "CMP-REQ-0053": "MANUAL_REQUIRED",
+   "CMP-REQ-0054": "MANUAL_REQUIRED"
+  }
+ },
+ "scenarioF": {
+  "name": "空章节候选先淘汰、不挤占合法建议（r6，合成块映射 S002/S003 共享 B001）",
+  "syntheticBlockMap": {
+   "S002": [
+    "B001"
+   ],
+   "S003": [
+    "B001"
+   ],
+   "S028": []
+  },
+  "decisions": [
+   {
+    "propertyId": "CMP-REQ-0001",
+    "decision": "MATCHED",
+    "sectionIds": [
+     "S002"
+    ],
+    "reasonCode": "CLEAR_TITLE_MATCH"
+   },
+   {
+    "propertyId": "CMP-REQ-0004",
+    "decision": "MATCHED",
+    "sectionIds": [
+     "S003",
+     "S028"
+    ],
+    "reasonCode": "CLEAR_TITLE_MATCH"
+   }
+  ],
+  "prior": {},
+  "priorOccupancy": {},
+  "counts": {
+   "SAVED": 0,
+   "MANUAL_DRAFT": 0,
+   "AI_FILLED": 1,
+   "MANUAL_REQUIRED": 53,
+   "aiDecisions": 2,
+   "omittedNoDecision": 52,
+   "illegalDecisions": 1
+  },
+  "rejections": [
+   {
+    "propertyId": "CMP-REQ-0004",
+    "reason": "EMPTY_SECTION",
+    "sectionId": "S028"
+   }
+  ],
+  "finalStates": {
+   "CMP-REQ-0001": "AI_FILLED",
+   "CMP-REQ-0002": "MANUAL_REQUIRED",
+   "CMP-REQ-0003": "MANUAL_REQUIRED",
+   "CMP-REQ-0004": "MANUAL_REQUIRED",
+   "CMP-REQ-0005": "MANUAL_REQUIRED",
+   "CMP-REQ-0006": "MANUAL_REQUIRED",
+   "CMP-REQ-0007": "MANUAL_REQUIRED",
+   "CMP-REQ-0008": "MANUAL_REQUIRED",
+   "CMP-REQ-0009": "MANUAL_REQUIRED",
+   "CMP-REQ-0010": "MANUAL_REQUIRED",
+   "CMP-REQ-0011": "MANUAL_REQUIRED",
+   "CMP-REQ-0012": "MANUAL_REQUIRED",
+   "CMP-REQ-0013": "MANUAL_REQUIRED",
+   "CMP-REQ-0014": "MANUAL_REQUIRED",
+   "CMP-REQ-0015": "MANUAL_REQUIRED",
+   "CMP-REQ-0016": "MANUAL_REQUIRED",
+   "CMP-REQ-0017": "MANUAL_REQUIRED",
+   "CMP-REQ-0018": "MANUAL_REQUIRED",
+   "CMP-REQ-0019": "MANUAL_REQUIRED",
+   "CMP-REQ-0020": "MANUAL_REQUIRED",
+   "CMP-REQ-0021": "MANUAL_REQUIRED",
+   "CMP-REQ-0022": "MANUAL_REQUIRED",
+   "CMP-REQ-0023": "MANUAL_REQUIRED",
+   "CMP-REQ-0024": "MANUAL_REQUIRED",
+   "CMP-REQ-0025": "MANUAL_REQUIRED",
+   "CMP-REQ-0026": "MANUAL_REQUIRED",
+   "CMP-REQ-0027": "MANUAL_REQUIRED",
+   "CMP-REQ-0028": "MANUAL_REQUIRED",
+   "CMP-REQ-0029": "MANUAL_REQUIRED",
+   "CMP-REQ-0030": "MANUAL_REQUIRED",
+   "CMP-REQ-0031": "MANUAL_REQUIRED",
+   "CMP-REQ-0032": "MANUAL_REQUIRED",
+   "CMP-REQ-0033": "MANUAL_REQUIRED",
+   "CMP-REQ-0034": "MANUAL_REQUIRED",
+   "CMP-REQ-0035": "MANUAL_REQUIRED",
+   "CMP-REQ-0036": "MANUAL_REQUIRED",
+   "CMP-REQ-0037": "MANUAL_REQUIRED",
+   "CMP-REQ-0038": "MANUAL_REQUIRED",
+   "CMP-REQ-0039": "MANUAL_REQUIRED",
+   "CMP-REQ-0040": "MANUAL_REQUIRED",
+   "CMP-REQ-0041": "MANUAL_REQUIRED",
+   "CMP-REQ-0042": "MANUAL_REQUIRED",
+   "CMP-REQ-0043": "MANUAL_REQUIRED",
+   "CMP-REQ-0044": "MANUAL_REQUIRED",
+   "CMP-REQ-0045": "MANUAL_REQUIRED",
+   "CMP-REQ-0046": "MANUAL_REQUIRED",
+   "CMP-REQ-0047": "MANUAL_REQUIRED",
+   "CMP-REQ-0048": "MANUAL_REQUIRED",
+   "CMP-REQ-0049": "MANUAL_REQUIRED",
+   "CMP-REQ-0050": "MANUAL_REQUIRED",
+   "CMP-REQ-0051": "MANUAL_REQUIRED",
+   "CMP-REQ-0052": "MANUAL_REQUIRED",
+   "CMP-REQ-0053": "MANUAL_REQUIRED",
+   "CMP-REQ-0054": "MANUAL_REQUIRED"
+  },
+  "countsReversedOrder": {
+   "SAVED": 0,
+   "MANUAL_DRAFT": 0,
+   "AI_FILLED": 1,
+   "MANUAL_REQUIRED": 53,
+   "aiDecisions": 2,
+   "omittedNoDecision": 52,
+   "illegalDecisions": 1
+  },
+  "rejectionsReversedOrder": [
+   {
+    "propertyId": "CMP-REQ-0004",
+    "reason": "EMPTY_SECTION",
+    "sectionId": "S028"
+   }
+  ],
+  "finalStatesReversedOrder": {
+   "CMP-REQ-0001": "AI_FILLED",
+   "CMP-REQ-0002": "MANUAL_REQUIRED",
+   "CMP-REQ-0003": "MANUAL_REQUIRED",
+   "CMP-REQ-0004": "MANUAL_REQUIRED",
+   "CMP-REQ-0005": "MANUAL_REQUIRED",
+   "CMP-REQ-0006": "MANUAL_REQUIRED",
+   "CMP-REQ-0007": "MANUAL_REQUIRED",
+   "CMP-REQ-0008": "MANUAL_REQUIRED",
+   "CMP-REQ-0009": "MANUAL_REQUIRED",
+   "CMP-REQ-0010": "MANUAL_REQUIRED",
+   "CMP-REQ-0011": "MANUAL_REQUIRED",
+   "CMP-REQ-0012": "MANUAL_REQUIRED",
+   "CMP-REQ-0013": "MANUAL_REQUIRED",
+   "CMP-REQ-0014": "MANUAL_REQUIRED",
+   "CMP-REQ-0015": "MANUAL_REQUIRED",
+   "CMP-REQ-0016": "MANUAL_REQUIRED",
+   "CMP-REQ-0017": "MANUAL_REQUIRED",
+   "CMP-REQ-0018": "MANUAL_REQUIRED",
+   "CMP-REQ-0019": "MANUAL_REQUIRED",
+   "CMP-REQ-0020": "MANUAL_REQUIRED",
+   "CMP-REQ-0021": "MANUAL_REQUIRED",
+   "CMP-REQ-0022": "MANUAL_REQUIRED",
+   "CMP-REQ-0023": "MANUAL_REQUIRED",
+   "CMP-REQ-0024": "MANUAL_REQUIRED",
+   "CMP-REQ-0025": "MANUAL_REQUIRED",
+   "CMP-REQ-0026": "MANUAL_REQUIRED",
+   "CMP-REQ-0027": "MANUAL_REQUIRED",
+   "CMP-REQ-0028": "MANUAL_REQUIRED",
+   "CMP-REQ-0029": "MANUAL_REQUIRED",
+   "CMP-REQ-0030": "MANUAL_REQUIRED",
+   "CMP-REQ-0031": "MANUAL_REQUIRED",
+   "CMP-REQ-0032": "MANUAL_REQUIRED",
+   "CMP-REQ-0033": "MANUAL_REQUIRED",
+   "CMP-REQ-0034": "MANUAL_REQUIRED",
+   "CMP-REQ-0035": "MANUAL_REQUIRED",
+   "CMP-REQ-0036": "MANUAL_REQUIRED",
+   "CMP-REQ-0037": "MANUAL_REQUIRED",
+   "CMP-REQ-0038": "MANUAL_REQUIRED",
+   "CMP-REQ-0039": "MANUAL_REQUIRED",
+   "CMP-REQ-0040": "MANUAL_REQUIRED",
+   "CMP-REQ-0041": "MANUAL_REQUIRED",
+   "CMP-REQ-0042": "MANUAL_REQUIRED",
+   "CMP-REQ-0043": "MANUAL_REQUIRED",
+   "CMP-REQ-0044": "MANUAL_REQUIRED",
+   "CMP-REQ-0045": "MANUAL_REQUIRED",
+   "CMP-REQ-0046": "MANUAL_REQUIRED",
+   "CMP-REQ-0047": "MANUAL_REQUIRED",
+   "CMP-REQ-0048": "MANUAL_REQUIRED",
+   "CMP-REQ-0049": "MANUAL_REQUIRED",
+   "CMP-REQ-0050": "MANUAL_REQUIRED",
+   "CMP-REQ-0051": "MANUAL_REQUIRED",
+   "CMP-REQ-0052": "MANUAL_REQUIRED",
+   "CMP-REQ-0053": "MANUAL_REQUIRED",
+   "CMP-REQ-0054": "MANUAL_REQUIRED"
+  }
+ },
+ "scenarioG": {
+  "name": "保护占用候选先排除、不挤占合法建议（r7，合成块映射 S009 被人工草稿占用）",
+  "syntheticBlockMap": {
+   "S002": [
+    "B001"
+   ],
+   "S009": [
+    "B009"
+   ]
+  },
+  "decisions": [
+   {
+    "propertyId": "CMP-REQ-0001",
+    "decision": "MATCHED",
+    "sectionIds": [
+     "S002"
+    ],
+    "reasonCode": "CLEAR_TITLE_MATCH"
+   },
+   {
+    "propertyId": "CMP-REQ-0004",
+    "decision": "MATCHED",
+    "sectionIds": [
+     "S002",
+     "S009"
+    ],
+    "reasonCode": "CLEAR_TITLE_MATCH"
+   }
+  ],
+  "prior": {
+   "CMP-REQ-0002": "MANUAL_DRAFT"
+  },
+  "priorOccupancy": {
+   "CMP-REQ-0002": [
+    "S009"
+   ]
+  },
+  "counts": {
+   "SAVED": 0,
+   "MANUAL_DRAFT": 1,
+   "AI_FILLED": 1,
+   "MANUAL_REQUIRED": 52,
+   "aiDecisions": 2,
+   "omittedNoDecision": 51,
+   "illegalDecisions": 1
+  },
+  "rejections": [
+   {
+    "propertyId": "CMP-REQ-0004",
+    "reason": "CONTENT_CONFLICT",
+    "blockId": "B009",
+    "detail": "PROTECTED_OCCUPIED"
+   }
+  ],
+  "finalStates": {
+   "CMP-REQ-0001": "AI_FILLED",
+   "CMP-REQ-0002": "MANUAL_DRAFT",
+   "CMP-REQ-0003": "MANUAL_REQUIRED",
+   "CMP-REQ-0004": "MANUAL_REQUIRED",
+   "CMP-REQ-0005": "MANUAL_REQUIRED",
+   "CMP-REQ-0006": "MANUAL_REQUIRED",
+   "CMP-REQ-0007": "MANUAL_REQUIRED",
+   "CMP-REQ-0008": "MANUAL_REQUIRED",
+   "CMP-REQ-0009": "MANUAL_REQUIRED",
+   "CMP-REQ-0010": "MANUAL_REQUIRED",
+   "CMP-REQ-0011": "MANUAL_REQUIRED",
+   "CMP-REQ-0012": "MANUAL_REQUIRED",
+   "CMP-REQ-0013": "MANUAL_REQUIRED",
+   "CMP-REQ-0014": "MANUAL_REQUIRED",
+   "CMP-REQ-0015": "MANUAL_REQUIRED",
+   "CMP-REQ-0016": "MANUAL_REQUIRED",
+   "CMP-REQ-0017": "MANUAL_REQUIRED",
+   "CMP-REQ-0018": "MANUAL_REQUIRED",
+   "CMP-REQ-0019": "MANUAL_REQUIRED",
+   "CMP-REQ-0020": "MANUAL_REQUIRED",
+   "CMP-REQ-0021": "MANUAL_REQUIRED",
+   "CMP-REQ-0022": "MANUAL_REQUIRED",
+   "CMP-REQ-0023": "MANUAL_REQUIRED",
+   "CMP-REQ-0024": "MANUAL_REQUIRED",
+   "CMP-REQ-0025": "MANUAL_REQUIRED",
+   "CMP-REQ-0026": "MANUAL_REQUIRED",
+   "CMP-REQ-0027": "MANUAL_REQUIRED",
+   "CMP-REQ-0028": "MANUAL_REQUIRED",
+   "CMP-REQ-0029": "MANUAL_REQUIRED",
+   "CMP-REQ-0030": "MANUAL_REQUIRED",
+   "CMP-REQ-0031": "MANUAL_REQUIRED",
+   "CMP-REQ-0032": "MANUAL_REQUIRED",
+   "CMP-REQ-0033": "MANUAL_REQUIRED",
+   "CMP-REQ-0034": "MANUAL_REQUIRED",
+   "CMP-REQ-0035": "MANUAL_REQUIRED",
+   "CMP-REQ-0036": "MANUAL_REQUIRED",
+   "CMP-REQ-0037": "MANUAL_REQUIRED",
+   "CMP-REQ-0038": "MANUAL_REQUIRED",
+   "CMP-REQ-0039": "MANUAL_REQUIRED",
+   "CMP-REQ-0040": "MANUAL_REQUIRED",
+   "CMP-REQ-0041": "MANUAL_REQUIRED",
+   "CMP-REQ-0042": "MANUAL_REQUIRED",
+   "CMP-REQ-0043": "MANUAL_REQUIRED",
+   "CMP-REQ-0044": "MANUAL_REQUIRED",
+   "CMP-REQ-0045": "MANUAL_REQUIRED",
+   "CMP-REQ-0046": "MANUAL_REQUIRED",
+   "CMP-REQ-0047": "MANUAL_REQUIRED",
+   "CMP-REQ-0048": "MANUAL_REQUIRED",
+   "CMP-REQ-0049": "MANUAL_REQUIRED",
+   "CMP-REQ-0050": "MANUAL_REQUIRED",
+   "CMP-REQ-0051": "MANUAL_REQUIRED",
+   "CMP-REQ-0052": "MANUAL_REQUIRED",
+   "CMP-REQ-0053": "MANUAL_REQUIRED",
+   "CMP-REQ-0054": "MANUAL_REQUIRED"
+  },
+  "countsReversedOrder": {
+   "SAVED": 0,
+   "MANUAL_DRAFT": 1,
+   "AI_FILLED": 1,
+   "MANUAL_REQUIRED": 52,
+   "aiDecisions": 2,
+   "omittedNoDecision": 51,
+   "illegalDecisions": 1
+  },
+  "rejectionsReversedOrder": [
+   {
+    "propertyId": "CMP-REQ-0004",
+    "reason": "CONTENT_CONFLICT",
+    "blockId": "B009",
+    "detail": "PROTECTED_OCCUPIED"
+   }
+  ],
+  "finalStatesReversedOrder": {
+   "CMP-REQ-0001": "AI_FILLED",
+   "CMP-REQ-0002": "MANUAL_DRAFT",
+   "CMP-REQ-0003": "MANUAL_REQUIRED",
+   "CMP-REQ-0004": "MANUAL_REQUIRED",
+   "CMP-REQ-0005": "MANUAL_REQUIRED",
+   "CMP-REQ-0006": "MANUAL_REQUIRED",
+   "CMP-REQ-0007": "MANUAL_REQUIRED",
+   "CMP-REQ-0008": "MANUAL_REQUIRED",
+   "CMP-REQ-0009": "MANUAL_REQUIRED",
+   "CMP-REQ-0010": "MANUAL_REQUIRED",
+   "CMP-REQ-0011": "MANUAL_REQUIRED",
+   "CMP-REQ-0012": "MANUAL_REQUIRED",
+   "CMP-REQ-0013": "MANUAL_REQUIRED",
+   "CMP-REQ-0014": "MANUAL_REQUIRED",
+   "CMP-REQ-0015": "MANUAL_REQUIRED",
+   "CMP-REQ-0016": "MANUAL_REQUIRED",
+   "CMP-REQ-0017": "MANUAL_REQUIRED",
+   "CMP-REQ-0018": "MANUAL_REQUIRED",
+   "CMP-REQ-0019": "MANUAL_REQUIRED",
+   "CMP-REQ-0020": "MANUAL_REQUIRED",
+   "CMP-REQ-0021": "MANUAL_REQUIRED",
+   "CMP-REQ-0022": "MANUAL_REQUIRED",
+   "CMP-REQ-0023": "MANUAL_REQUIRED",
+   "CMP-REQ-0024": "MANUAL_REQUIRED",
+   "CMP-REQ-0025": "MANUAL_REQUIRED",
+   "CMP-REQ-0026": "MANUAL_REQUIRED",
+   "CMP-REQ-0027": "MANUAL_REQUIRED",
+   "CMP-REQ-0028": "MANUAL_REQUIRED",
+   "CMP-REQ-0029": "MANUAL_REQUIRED",
+   "CMP-REQ-0030": "MANUAL_REQUIRED",
+   "CMP-REQ-0031": "MANUAL_REQUIRED",
+   "CMP-REQ-0032": "MANUAL_REQUIRED",
+   "CMP-REQ-0033": "MANUAL_REQUIRED",
+   "CMP-REQ-0034": "MANUAL_REQUIRED",
+   "CMP-REQ-0035": "MANUAL_REQUIRED",
+   "CMP-REQ-0036": "MANUAL_REQUIRED",
+   "CMP-REQ-0037": "MANUAL_REQUIRED",
+   "CMP-REQ-0038": "MANUAL_REQUIRED",
+   "CMP-REQ-0039": "MANUAL_REQUIRED",
+   "CMP-REQ-0040": "MANUAL_REQUIRED",
+   "CMP-REQ-0041": "MANUAL_REQUIRED",
+   "CMP-REQ-0042": "MANUAL_REQUIRED",
+   "CMP-REQ-0043": "MANUAL_REQUIRED",
+   "CMP-REQ-0044": "MANUAL_REQUIRED",
+   "CMP-REQ-0045": "MANUAL_REQUIRED",
+   "CMP-REQ-0046": "MANUAL_REQUIRED",
+   "CMP-REQ-0047": "MANUAL_REQUIRED",
+   "CMP-REQ-0048": "MANUAL_REQUIRED",
+   "CMP-REQ-0049": "MANUAL_REQUIRED",
+   "CMP-REQ-0050": "MANUAL_REQUIRED",
+   "CMP-REQ-0051": "MANUAL_REQUIRED",
+   "CMP-REQ-0052": "MANUAL_REQUIRED",
+   "CMP-REQ-0053": "MANUAL_REQUIRED",
+   "CMP-REQ-0054": "MANUAL_REQUIRED"
+  }
+ },
+ "scenarioEmpty": {
+  "name": "空响应归并（落盘 sample-response-empty.json）",
+  "noPrior": {
+   "counts": {
+    "SAVED": 0,
+    "MANUAL_DRAFT": 0,
+    "AI_FILLED": 0,
+    "MANUAL_REQUIRED": 54,
+    "aiDecisions": 0,
+    "omittedNoDecision": 54,
+    "illegalDecisions": 0
+   },
+   "finalStates": {
+    "CMP-REQ-0001": "MANUAL_REQUIRED",
+    "CMP-REQ-0002": "MANUAL_REQUIRED",
+    "CMP-REQ-0003": "MANUAL_REQUIRED",
+    "CMP-REQ-0004": "MANUAL_REQUIRED",
+    "CMP-REQ-0005": "MANUAL_REQUIRED",
+    "CMP-REQ-0006": "MANUAL_REQUIRED",
+    "CMP-REQ-0007": "MANUAL_REQUIRED",
+    "CMP-REQ-0008": "MANUAL_REQUIRED",
+    "CMP-REQ-0009": "MANUAL_REQUIRED",
+    "CMP-REQ-0010": "MANUAL_REQUIRED",
+    "CMP-REQ-0011": "MANUAL_REQUIRED",
+    "CMP-REQ-0012": "MANUAL_REQUIRED",
+    "CMP-REQ-0013": "MANUAL_REQUIRED",
+    "CMP-REQ-0014": "MANUAL_REQUIRED",
+    "CMP-REQ-0015": "MANUAL_REQUIRED",
+    "CMP-REQ-0016": "MANUAL_REQUIRED",
+    "CMP-REQ-0017": "MANUAL_REQUIRED",
+    "CMP-REQ-0018": "MANUAL_REQUIRED",
+    "CMP-REQ-0019": "MANUAL_REQUIRED",
+    "CMP-REQ-0020": "MANUAL_REQUIRED",
+    "CMP-REQ-0021": "MANUAL_REQUIRED",
+    "CMP-REQ-0022": "MANUAL_REQUIRED",
+    "CMP-REQ-0023": "MANUAL_REQUIRED",
+    "CMP-REQ-0024": "MANUAL_REQUIRED",
+    "CMP-REQ-0025": "MANUAL_REQUIRED",
+    "CMP-REQ-0026": "MANUAL_REQUIRED",
+    "CMP-REQ-0027": "MANUAL_REQUIRED",
+    "CMP-REQ-0028": "MANUAL_REQUIRED",
+    "CMP-REQ-0029": "MANUAL_REQUIRED",
+    "CMP-REQ-0030": "MANUAL_REQUIRED",
+    "CMP-REQ-0031": "MANUAL_REQUIRED",
+    "CMP-REQ-0032": "MANUAL_REQUIRED",
+    "CMP-REQ-0033": "MANUAL_REQUIRED",
+    "CMP-REQ-0034": "MANUAL_REQUIRED",
+    "CMP-REQ-0035": "MANUAL_REQUIRED",
+    "CMP-REQ-0036": "MANUAL_REQUIRED",
+    "CMP-REQ-0037": "MANUAL_REQUIRED",
+    "CMP-REQ-0038": "MANUAL_REQUIRED",
+    "CMP-REQ-0039": "MANUAL_REQUIRED",
+    "CMP-REQ-0040": "MANUAL_REQUIRED",
+    "CMP-REQ-0041": "MANUAL_REQUIRED",
+    "CMP-REQ-0042": "MANUAL_REQUIRED",
+    "CMP-REQ-0043": "MANUAL_REQUIRED",
+    "CMP-REQ-0044": "MANUAL_REQUIRED",
+    "CMP-REQ-0045": "MANUAL_REQUIRED",
+    "CMP-REQ-0046": "MANUAL_REQUIRED",
+    "CMP-REQ-0047": "MANUAL_REQUIRED",
+    "CMP-REQ-0048": "MANUAL_REQUIRED",
+    "CMP-REQ-0049": "MANUAL_REQUIRED",
+    "CMP-REQ-0050": "MANUAL_REQUIRED",
+    "CMP-REQ-0051": "MANUAL_REQUIRED",
+    "CMP-REQ-0052": "MANUAL_REQUIRED",
+    "CMP-REQ-0053": "MANUAL_REQUIRED",
+    "CMP-REQ-0054": "MANUAL_REQUIRED"
+   }
+  },
+  "withPriorB": {
+   "counts": {
+    "SAVED": 1,
+    "MANUAL_DRAFT": 1,
+    "AI_FILLED": 0,
+    "MANUAL_REQUIRED": 52,
+    "aiDecisions": 0,
+    "omittedNoDecision": 52,
+    "illegalDecisions": 0
+   },
+   "finalStates": {
+    "CMP-REQ-0001": "SAVED",
+    "CMP-REQ-0002": "MANUAL_REQUIRED",
+    "CMP-REQ-0003": "MANUAL_REQUIRED",
+    "CMP-REQ-0004": "MANUAL_DRAFT",
+    "CMP-REQ-0005": "MANUAL_REQUIRED",
+    "CMP-REQ-0006": "MANUAL_REQUIRED",
+    "CMP-REQ-0007": "MANUAL_REQUIRED",
+    "CMP-REQ-0008": "MANUAL_REQUIRED",
+    "CMP-REQ-0009": "MANUAL_REQUIRED",
+    "CMP-REQ-0010": "MANUAL_REQUIRED",
+    "CMP-REQ-0011": "MANUAL_REQUIRED",
+    "CMP-REQ-0012": "MANUAL_REQUIRED",
+    "CMP-REQ-0013": "MANUAL_REQUIRED",
+    "CMP-REQ-0014": "MANUAL_REQUIRED",
+    "CMP-REQ-0015": "MANUAL_REQUIRED",
+    "CMP-REQ-0016": "MANUAL_REQUIRED",
+    "CMP-REQ-0017": "MANUAL_REQUIRED",
+    "CMP-REQ-0018": "MANUAL_REQUIRED",
+    "CMP-REQ-0019": "MANUAL_REQUIRED",
+    "CMP-REQ-0020": "MANUAL_REQUIRED",
+    "CMP-REQ-0021": "MANUAL_REQUIRED",
+    "CMP-REQ-0022": "MANUAL_REQUIRED",
+    "CMP-REQ-0023": "MANUAL_REQUIRED",
+    "CMP-REQ-0024": "MANUAL_REQUIRED",
+    "CMP-REQ-0025": "MANUAL_REQUIRED",
+    "CMP-REQ-0026": "MANUAL_REQUIRED",
+    "CMP-REQ-0027": "MANUAL_REQUIRED",
+    "CMP-REQ-0028": "MANUAL_REQUIRED",
+    "CMP-REQ-0029": "MANUAL_REQUIRED",
+    "CMP-REQ-0030": "MANUAL_REQUIRED",
+    "CMP-REQ-0031": "MANUAL_REQUIRED",
+    "CMP-REQ-0032": "MANUAL_REQUIRED",
+    "CMP-REQ-0033": "MANUAL_REQUIRED",
+    "CMP-REQ-0034": "MANUAL_REQUIRED",
+    "CMP-REQ-0035": "MANUAL_REQUIRED",
+    "CMP-REQ-0036": "MANUAL_REQUIRED",
+    "CMP-REQ-0037": "MANUAL_REQUIRED",
+    "CMP-REQ-0038": "MANUAL_REQUIRED",
+    "CMP-REQ-0039": "MANUAL_REQUIRED",
+    "CMP-REQ-0040": "MANUAL_REQUIRED",
+    "CMP-REQ-0041": "MANUAL_REQUIRED",
+    "CMP-REQ-0042": "MANUAL_REQUIRED",
+    "CMP-REQ-0043": "MANUAL_REQUIRED",
+    "CMP-REQ-0044": "MANUAL_REQUIRED",
+    "CMP-REQ-0045": "MANUAL_REQUIRED",
+    "CMP-REQ-0046": "MANUAL_REQUIRED",
+    "CMP-REQ-0047": "MANUAL_REQUIRED",
+    "CMP-REQ-0048": "MANUAL_REQUIRED",
+    "CMP-REQ-0049": "MANUAL_REQUIRED",
+    "CMP-REQ-0050": "MANUAL_REQUIRED",
+    "CMP-REQ-0051": "MANUAL_REQUIRED",
+    "CMP-REQ-0052": "MANUAL_REQUIRED",
+    "CMP-REQ-0053": "MANUAL_REQUIRED",
+    "CMP-REQ-0054": "MANUAL_REQUIRED"
+   }
+  }
+ }
+}

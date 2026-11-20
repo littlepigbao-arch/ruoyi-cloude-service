@@ -1,5 +1,7 @@
 package com.ruoyi.cmp.config;
 
+import com.ruoyi.cmp.ai.CmpAiClient;
+import com.ruoyi.cmp.ai.HttpCmpAiClient;
 import com.ruoyi.cmp.python.CmpPythonClient;
 import com.ruoyi.cmp.python.HttpCmpPythonClient;
 import com.ruoyi.cmp.storage.LocalDirObjectStorage;
@@ -69,6 +71,21 @@ public class CmpServiceConfig
                 // 轻量 status 查询专用有界时限（§5.1：短于前端 10s 上限）
                 props.getPython().getStatusConnectTimeoutMs(),
                 props.getPython().getStatusReadTimeoutMs());
+    }
+
+    /**
+     * AI 填充匹配端点客户端（TASK-CMP-AI-FILL-05）。
+     *
+     * 未配置 cmp.ai.base-url 时返回 fail-closed 客户端：调用即抛
+     * AI_FILL_NOT_CONFIGURED，人工填充入口不受影响。
+     */
+    @Bean
+    public CmpAiClient cmpAiClient(CmpProperties props)
+    {
+        CmpProperties.Ai ai = props.getAi();
+        // r10：正式 Bean 必须携带出站请求体上限（发包前拒绝超限请求）
+        return new HttpCmpAiClient(ai.getBaseUrl(), ai.getConnectTimeoutMs(),
+                ai.getReadTimeoutMs(), ai.getMaxResponseBytes(), ai.getMaxRequestBytes());
     }
 
     /**

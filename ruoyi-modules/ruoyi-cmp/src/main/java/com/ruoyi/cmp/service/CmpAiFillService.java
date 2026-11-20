@@ -1,0 +1,664 @@
+package com.ruoyi.cmp.service;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.ruoyi.cmp.ai.CmpAiClient;
+import com.ruoyi.cmp.ai.CmpAiException;
+import com.ruoyi.cmp.config.CmpProperties;
+import com.ruoyi.cmp.domain.CmpPropertyValue;
+import com.ruoyi.cmp.dto.AiFillEntry;
+import com.ruoyi.cmp.dto.AiFillPreviewRequest;
+import com.ruoyi.cmp.dto.AiFillPreviewResponse;
+import com.ruoyi.cmp.dto.ResultIdentity;
+import com.ruoyi.cmp.mapper.CmpPropertyValueMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+/**
+ * TASK-CMP-AI-FILL-05：AI 填充预览服务（T2 两棵树 + AI 客户端；T3 校验归并）。
+ *
+ * 职责与边界：
+ * <ul>
+ * <li>两棵树由<b>权威数据</b>构建：源树来自已核验解析结构（sections，白名单字段
+ *     sectionId/number/title/children），目标树来自正式目录唯一源
+ *     {@link CmpRequirementCatalog}（分组 + 叶节点 propertyId/title）；</li>
+ * <li>AI 输入只含标题、显示编号、父子结构与稳定 ID——无正文、无表格、无资产地址、
+ *     无用户身份、无凭据（AF06 数据边界）；</li>
+ * <li>AI 未配置（cmp.ai.base-url 为空）或调用失败时整次失败（AI_FILL_*），
+ *     人工填充入口不受影响；</li>
+ * <li>归并采用参考规格 {@link CmpAiFillMerge}（T1 merge_ref 同规格，逐场景对照测试）；
+ *     保护优先：已有正式保存（v2 且同结果身份）与请求携带的人工草稿不被 AI 覆盖；</li>
+ * <li>响应包含目录全部正式条目（每项恰一互斥四态），汇总与条目一一对应。</li>
+ * </ul>
+ *
+ * 日志只含文档标识、计数与错误码；标题原文与 AI 响应内容不落日志（AF06）。
+ *
+ * @author ruoyi
+ */
+@Service
+public class CmpAiFillService
+{
+    private static final Logger log = LoggerFactory.getLogger(CmpAiFillService.class);
+
+    public static final String AI_FILL = "AI_FILL";
+    private static final int WIRE_SCHEMA_VERSION = 1;
+
+    private final CmpResultService resultService;
+    private final CmpRequirementCatalog catalog;
+    private final CmpAiClient aiClient;
+    private final CmpPropertyValueMapper propertyValueMapper;
+    private final CmpRequirementUsageService usageService;
+    private final CmpProperties props;
+    private final ObjectMapper mapper = new ObjectMapper();
+
+    public CmpAiFillService(CmpResultService resultService, CmpRequirementCatalog catalog,
+                            CmpAiClient aiClient, CmpPropertyValueMapper propertyValueMapper,
+                            CmpRequirementUsageService usageService, CmpProperties props)
+    {
+        this.resultService = resultService;
+        this.catalog = catalog;
+        this.aiClient = aiClient;
+        this.propertyValueMapper = propertyValueMapper;
+        this.usageService = usageService;
+        this.props = props;
+    }
+
+    /**
+     * AI 填充预览：构建两棵树 → 调用 AI → 校验归并 → 返回逐条目决定与汇总。
+     */
+    public AiFillPreviewResponse preview(String documentId, AiFillPreviewRequest request)
+            throws CmpException
+    {
+        if (request == null || request.getCatalogVersion() == null
+                || request.getCatalogVersion().trim().isEmpty())
+        {
+            throw CmpException.badRequest("INVALID_REQUEST", "catalogVersion 必填");
+        }
+        if (!CmpRequirementCatalog.CATALOG_VERSION.equals(request.getCatalogVersion()))
+        {
+            throw CmpException.conflict(AI_FILL,
+                    "目录版本不匹配：请求 " + request.getCatalogVersion()
+                            + "，服务端 " + CmpRequirementCatalog.CATALOG_VERSION);
+        }
+        CmpResultService.VerifiedResult verified = resultService.requireVerified(documentId);
+        ResultIdentity identity = identityOf(verified);
+        requireSameIdentity(request.getResultIdentity(), identity);
+
+        JsonNode structure = verified.getStructure();
+        List<JsonNode> sections = new ArrayList<>();
+        for (JsonNode s : structure.path("sections"))
+        {
+            sections.add(s);
+        }
+
+        // ---- T2：两棵树（权威数据、白名单字段）----
+        ArrayNode sourceTree = buildSourceTree(sections);
+        ArrayNode formalTree = buildFormalTree();
+
+        // 源树结构与块映射（供归并；knownSections 从已核验结构取）
+        // r13：块映射只保留**实块**——与正式取值口径（B1 预览装配 items 数）一致，
+        // sections[].directBlockIds 里指向不存在块实体的引用不计为可取内容，
+        // 否则无实块的章节会被误判为可填充。
+        Set<String> existingBlocks = new LinkedHashSet<>();
+        for (JsonNode b : structure.path("blocks"))
+        {
+            String bid = b.path("blockId").asText(null);
+            if (bid != null && !bid.isEmpty())
+            {
+                existingBlocks.add(bid);
+            }
+        }
+        Set<String> knownSections = new LinkedHashSet<>();
+        Map<String, List<String>> blockMap = new LinkedHashMap<>();
+        Map<String, JsonNode> sectionById = new LinkedHashMap<>();
+        for (JsonNode s : sections)
+        {
+            String sid = s.path("sectionId").asText(null);
+            if (sid == null || !knownSections.add(sid))
+            {
+                throw CmpException.conflict(AI_FILL, "解析结构 sectionId 缺失或重复");
+            }
+            sectionById.put(sid, s);
+            List<String> blocks = new ArrayList<>();
+            for (JsonNode b : s.path("directBlockIds"))
+            {
+                String bid = b.asText();
+                if (existingBlocks.contains(bid))
+                {
+                    blocks.add(bid);       // 只收实块
+                }
+            }
+            blockMap.put(sid, blocks);
+        }
+
+        // ---- 调用 AI（未配置/失败 = 整次失败，保留人工入口）----
+        String requestId = "af-" + UUID.randomUUID().toString().replace("-", "").substring(0, 20);
+        // r9：保护态（任意结果身份的 v2 正式值 + 人工草稿）与权威块占用分别判定；
+        // 占用不可核验在发包前整次失败（不可核验不自动填充）。
+        Map<String, String> prior = new LinkedHashMap<>();
+        Set<String> occupiedBlocks = collectProtectionAndOccupancy(documentId, identity,
+                request, prior, blockMap, knownSections);
+
+        ObjectNode wire = mapper.createObjectNode();
+        wire.put("schemaVersion", WIRE_SCHEMA_VERSION);
+        wire.put("requestId", requestId);
+        wire.set("sourceTree", sourceTree);
+        wire.set("formalTree", formalTree);
+        requireOutboundLimits(wire);
+        ObjectNode aiResponse;
+        try
+        {
+            aiResponse = aiClient.call(wire);
+        }
+        catch (CmpAiException e)
+        {
+            log.info("CMP AI 填充调用失败 document={} code={}", documentId, e.getErrorCode());
+            throw CmpException.conflict(e.getErrorCode(),
+                    "AI 填充本次未生成：" + e.getMessage() + "（可重试或继续人工）");
+        }
+        // r9 P1：AI 返回后、归并前复查权威结果身份——期间解析任务切换或结果
+        // 不可用即整次失败，绝不带着旧身份返回草稿（迟到响应不得写入新任务）。
+        ResultIdentity reVerified;
+        try
+        {
+            reVerified = identityOf(resultService.requireVerified(documentId));
+        }
+        catch (CmpException e)
+        {
+            log.info("CMP AI 填充结果复查不可用 document={} reason={}", documentId, e.getErrorCode());
+            throw CmpException.conflict(AI_FILL,
+                    "AI 填充期间解析结果已变化或不可用，本次未生成（请刷新后重试）");
+        }
+        if (!identityOfEquals(reVerified, identity))
+        {
+            log.info("CMP AI 填充结果切换 document={} old={} new={}",
+                    documentId, identity.getCmpJobId(), reVerified.getCmpJobId());
+            throw CmpException.conflict(AI_FILL,
+                    "AI 填充期间解析结果已切换，本次未生成（请刷新后重试）");
+        }
+        // r10 P1：AI 等待期间可能有新保存与新占用——按当前身份**重新**读取权威
+        // 保护态与占用，以第二次读取为准归并（发包前的第一次仅承担不可核验早失败）。
+        prior = new LinkedHashMap<>();
+        occupiedBlocks = collectProtectionAndOccupancy(documentId, reVerified,
+                request, prior, blockMap, knownSections);
+        requireWholeResponse(aiResponse, requestId);
+
+        // ---- 响应解析为决策列表（整体结构不符 = 整次失败）----
+        List<CmpAiFillMerge.Decision> decisions = new ArrayList<>();
+        JsonNode decisionsNode = aiResponse.path("decisions");
+        if (!decisionsNode.isArray())
+        {
+            throw CmpException.conflict(AI_FILL, "AI 填充响应 decisions 缺失或非数组");
+        }
+        for (JsonNode d : decisionsNode)
+        {
+            if (!d.isObject())
+            {
+                throw CmpException.conflict(AI_FILL, "AI 填充响应 decisions 元素须为对象");
+            }
+            // r9 P2：sectionIds 必填——字段缺失或非数组保留 null 标记（≠ 空数组），
+            // 由归并器预检判 MALFORMED_COMBINATION；成员非字符串同样视为缺失。
+            List<String> sectionIds = null;
+            JsonNode secs = d.path("sectionIds");
+            if (secs.isArray())
+            {
+                List<String> parsed = new ArrayList<>();
+                boolean allStrings = true;
+                for (JsonNode x : secs)
+                {
+                    if (!x.isTextual())
+                    {
+                        allStrings = false;
+                        break;
+                    }
+                    parsed.add(x.asText());
+                }
+                if (allStrings)
+                {
+                    sectionIds = parsed;    // 空数组合法（≠ 字段缺失）
+                }
+            }
+            decisions.add(new CmpAiFillMerge.Decision(
+                    d.path("propertyId").asText(null),
+                    d.path("decision").asText(null),
+                    sectionIds,
+                    d.path("reasonCode").asText(null)));
+        }
+
+        // ---- 保护态与占用（r7：独立失格统一在竞争前）----
+        List<String> allProps = new ArrayList<>();
+        for (JsonNode item : catalog.items())
+        {
+            allProps.add(item.path("propertyId").asText());
+        }
+        CmpAiFillMerge.Outcome outcome = CmpAiFillMerge.merge(
+                decisions, prior, occupiedBlocks, blockMap, allProps, knownSections);
+
+        // ---- 响应组装 ----
+        AiFillPreviewResponse response = new AiFillPreviewResponse();
+        response.setRequestId(requestId);
+        response.setCatalogVersion(CmpRequirementCatalog.CATALOG_VERSION);
+        response.setResultIdentity(identity);
+        response.setEntries(buildEntries(outcome, prior, request.getManualDrafts(),
+            blockMap, sectionById, catalog, decisions));
+        response.setSummary(outcome.counts);
+        response.setRejections(toRejectionMaps(outcome.rejections));
+        response.setSourceTree(sourceTree);
+        response.setFormalTree(formalTree);
+        log.info("CMP AI 填充预览完成 document={} entries={} aiDecisions={}",
+                documentId, outcome.finalStates.size(), decisions.size());
+        return response;
+    }
+
+    private ResultIdentity identityOf(CmpResultService.VerifiedResult verified)
+    {
+        ResultIdentity identity = new ResultIdentity();
+        identity.setJobId(verified.getJob().getResultRefJobId());
+        identity.setAttemptNo(verified.getJob().getResultRefAttemptNo());
+        identity.setManifestSha256(verified.getJob().getResultManifestSha256());
+        identity.setCmpJobId(verified.getJob().getCmpJobId());
+        return identity;
+    }
+
+    /** 结果身份漂移拒绝：请求携带的身份必须与权威核验结果全等（防旧响应写入新任务）。 */
+    private void requireSameIdentity(ResultIdentity requested, ResultIdentity authoritative)
+            throws CmpException
+    {
+        if (requested == null)
+        {
+            return;     // 未携带 = 按当前权威处理（首次进入场景）
+        }
+        boolean same = java.util.Objects.equals(requested.getJobId(), authoritative.getJobId())
+                && java.util.Objects.equals(requested.getAttemptNo(), authoritative.getAttemptNo())
+                && java.util.Objects.equals(requested.getManifestSha256(), authoritative.getManifestSha256());
+        if (!same)
+        {
+            throw CmpException.conflict(AI_FILL,
+                    "结果身份与当前核验结果不一致（页面可能停留在旧版本），请刷新后重试");
+        }
+    }
+
+    /** 整次失败判定：schemaVersion、requestId、decisions 结构（保留已有草稿）。 */
+    private void requireWholeResponse(ObjectNode aiResponse, String requestId) throws CmpException
+    {
+        JsonNode version = aiResponse.path("schemaVersion");
+        if (!version.isInt() || version.asInt() != WIRE_SCHEMA_VERSION)
+        {
+            throw CmpException.conflict(AI_FILL, "AI 填充响应 schemaVersion 不符");
+        }
+        String respId = aiResponse.path("requestId").asText(null);
+        if (respId == null || respId.trim().isEmpty() || !respId.equals(requestId))
+        {
+            throw CmpException.conflict(AI_FILL, "AI 填充响应 requestId 与请求不一致");
+        }
+    }
+
+    private static boolean identityOfEquals(ResultIdentity a, ResultIdentity b)
+    {
+        return java.util.Objects.equals(a.getJobId(), b.getJobId())
+                && java.util.Objects.equals(a.getAttemptNo(), b.getAttemptNo())
+                && java.util.Objects.equals(a.getManifestSha256(), b.getManifestSha256());
+    }
+
+    /**
+     * 出站上限（r9 P2）：请求体 UTF-8 字节数与节点数在发包前拒绝——
+     * 超限零请求，人工入口不受影响。
+     */
+    private void requireOutboundLimits(ObjectNode wire) throws CmpException
+    {
+        CmpProperties.Ai ai = props.getAi();
+        int nodeCount = countNodes(wire.path("sourceTree")) + countNodes(wire.path("formalTree"));
+        if (nodeCount > ai.getMaxNodes())
+        {
+            throw CmpException.conflict(AI_FILL,
+                    "标题树节点数超过上限 " + ai.getMaxNodes() + "，AI 填充未发送（请继续人工）");
+        }
+        int bytes = wire.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+        if (bytes > ai.getMaxRequestBytes())
+        {
+            throw CmpException.conflict(AI_FILL,
+                    "AI 请求体超过上限 " + ai.getMaxRequestBytes() + "B，AI 填充未发送（请继续人工）");
+        }
+    }
+
+    private static int countNodes(JsonNode tree)
+    {
+        int n = 0;
+        for (JsonNode node : tree)
+        {
+            n++;
+            n += countNodes(node.path("children"));
+        }
+        return n;
+    }
+
+    /**
+     * 源树：白名单字段，按解析 order 保持源顺序，父子由 parentId 还原。
+     * 目录页排除沿用解析结果（structure.sections 已排除）。
+     */
+    private ArrayNode buildSourceTree(List<JsonNode> sections)
+    {
+        Map<String, ObjectNode> nodes = new LinkedHashMap<>();
+        List<JsonNode> ordered = new ArrayList<>(sections);
+        ordered.sort((a, b) -> Integer.compare(a.path("order").asInt(), b.path("order").asInt()));
+        for (JsonNode s : ordered)
+        {
+            ObjectNode node = mapper.createObjectNode();
+            node.put("sectionId", s.path("sectionId").asText());
+            node.put("number", s.path("number").asText());
+            node.put("title", s.path("title").asText());
+            node.putArray("children");
+            nodes.put(node.path("sectionId").asText(), node);
+        }
+        ArrayNode roots = mapper.createArrayNode();
+        for (JsonNode s : ordered)
+        {
+            String sid = s.path("sectionId").asText();
+            String parent = s.path("parentId").asText(null);
+            ObjectNode node = nodes.get(sid);
+            if (parent != null && nodes.containsKey(parent))
+            {
+                nodes.get(parent).withArray("children").add(node);
+            }
+            else
+            {
+                roots.add(node);
+            }
+        }
+        return roots;
+    }
+
+    /** 目标树：分组节点 groupId/number/title/children，叶节点 propertyId/title（无 number）。 */
+    private ArrayNode buildFormalTree()
+    {
+        Map<String, ArrayNode> childrenByGroup = new LinkedHashMap<>();
+        ArrayNode formalTree = mapper.createArrayNode();
+        for (JsonNode g : catalog.groups())
+        {
+            ObjectNode node = mapper.createObjectNode();
+            node.put("groupId", g.path("groupId").asText());
+            node.put("number", g.path("sourceCode").asText());
+            node.put("title", g.path("labelZh").asText());
+            ArrayNode children = node.putArray("children");
+            childrenByGroup.put(node.path("groupId").asText(), children);
+            formalTree.add(node);
+        }
+        for (JsonNode item : catalog.items())
+        {
+            ArrayNode children = childrenByGroup.get(item.path("groupId").asText());
+            if (children == null)
+            {
+                continue;
+            }
+            ObjectNode leaf = mapper.createObjectNode();
+            leaf.put("propertyId", item.path("propertyId").asText());
+            leaf.put("title", item.path("labelZh").asText());
+            children.add(leaf);
+        }
+        return formalTree;
+    }
+
+    /**
+     * 保护态与权威占用（r9 整改，两条线分开判定）：
+     * <ul>
+     * <li><b>条目级保护</b>：任何 v2 正式保存行（无论哪个解析版本）都记 SAVED——
+     *     历史待核对条目不得获得 AI 草稿（AF05）；来源版本的待核对提示由既有概览负责。</li>
+     * <li><b>权威块占用</b>：复用 {@link CmpRequirementUsageService}（当前结果 v2 值的
+     *     {@code items[].blockId}，与保存写入同源）；不可核验或截断即
+     *     {@code isUsableForWrite()=false} → <b>整次失败</b>，绝不自动填充。</li>
+     * <li><b>人工草稿</b>：请求携带的章节引用经直属块映射展开并入占用集合；
+     *     引用未知章节直接拒绝请求。</li>
+     * </ul>
+     *
+     * @return 占用块集合（权威占用 ∪ 人工草稿展开块）
+     */
+    private java.util.Set<String> collectProtectionAndOccupancy(
+            String documentId, ResultIdentity identity, AiFillPreviewRequest request,
+            Map<String, String> prior, Map<String, List<String>> blockMap,
+            Set<String> knownSections) throws CmpException
+    {
+        // r11：**只读一次**保存记录，条目级保护与块占用都出自这同一份快照——
+        // 两次查询之间若有新保存，会导致保护态与占用口径不一致（复核 P1）。
+        List<CmpPropertyValue> rows = propertyValueMapper.selectVersionsByDocumentId(documentId);
+
+        // (a) 条目级保护：任意身份的 v2 正式值
+        for (CmpPropertyValue row : rows)
+        {
+            String json = row.getValueJson();
+            if (json == null || !json.contains("\"cmp-property-value-2\""))
+            {
+                continue;
+            }
+            String pid = row.getPropertyId();
+            if (catalog.contains(pid))
+            {
+                prior.put(pid, CmpAiFillMerge.STATE_SAVED);
+            }
+        }
+
+        // (b) 权威块占用（当前结果身份；损坏行/截断 → 不可核验 → 整次失败）
+        CmpRequirementUsageService.Usage usage = usageService.computeUsage(rows, identity);
+        if (!usage.isUsableForWrite())
+        {
+            log.info("CMP AI 填充占用不可核验 document={} detail={}",
+                    documentId, usage.getProblemDetail());
+            throw CmpException.conflict(AI_FILL,
+                    "内容占用不可核验，AI 填充本次未生成：" + usage.getProblemDetail()
+                            + "（请刷新或继续人工）");
+        }
+        java.util.Set<String> occupiedBlocks = new java.util.LinkedHashSet<>();
+        occupiedBlocks.addAll(usage.getPropertyIdsByBlock().keySet());
+
+        // (c) 人工草稿：章节引用核验后经直属块映射展开
+        if (request.getManualDrafts() != null)
+        {
+            for (Map.Entry<String, List<String>> e : request.getManualDrafts().entrySet())
+            {
+                String pid = e.getKey();
+                List<String> secs = e.getValue() == null ? new ArrayList<String>() : e.getValue();
+                for (String s : secs)
+                {
+                    if (!knownSections.contains(s))
+                    {
+                        throw CmpException.badRequest("INVALID_REQUEST",
+                                "人工草稿引用了不属于当前解析结果的章节 " + s);
+                    }
+                }
+                // r10：目录外条目的人工草稿直接拒绝——既不进入保护态，也绝不占用真实块
+                if (!catalog.contains(pid))
+                {
+                    throw CmpException.badRequest("INVALID_REQUEST",
+                            "人工草稿引用了不属于正式目录的条目 " + pid);
+                }
+                // r12：正式保存优先**同时作用于状态与占用**——同一条目已有正式值时，
+                // 该草稿被正式保存取代：状态保持 SAVED，其旧引用**不得占用任何块**。
+                if (CmpAiFillMerge.STATE_SAVED.equals(prior.get(pid)))
+                {
+                    continue;
+                }
+                prior.put(pid, CmpAiFillMerge.STATE_MANUAL_DRAFT);
+                for (String s : secs)
+                {
+                    List<String> blocks = blockMap.get(s);
+                    if (blocks != null)
+                    {
+                        occupiedBlocks.addAll(blocks);
+                    }
+                }
+            }
+        }
+        return occupiedBlocks;
+    }
+
+    /** 逐条目响应：四态 + 来源章节回查字段 + 分层原因（AI 推断 / CMP 查证分层）。 */
+    private static List<AiFillEntry> buildEntries(
+            CmpAiFillMerge.Outcome outcome, Map<String, String> prior,
+            Map<String, List<String>> manualDrafts, Map<String, List<String>> blockMap,
+            Map<String, JsonNode> sectionById,
+            CmpRequirementCatalog catalog, List<CmpAiFillMerge.Decision> decisions)
+    {
+        Map<String, CmpAiFillMerge.Rejection> rejectionByPid = new LinkedHashMap<>();
+        for (CmpAiFillMerge.Rejection r : outcome.rejections)
+        {
+            if (r.propertyId != null && !rejectionByPid.containsKey(r.propertyId))
+            {
+                rejectionByPid.put(r.propertyId, r);
+            }
+        }
+        // 决策索引：生效 MATCHED（来源回查）与 AI 主动转人工（原因码回查）
+        Map<String, List<String>> aiSectionsByPid = new LinkedHashMap<>();
+        Map<String, String> aiReasonByPid = new LinkedHashMap<>();
+        for (CmpAiFillMerge.Decision d : decisions)
+        {
+            if (CmpAiFillMerge.DECISION_MATCHED.equals(d.decision)
+                    && CmpAiFillMerge.STATE_AI_FILLED.equals(outcome.finalStates.get(d.propertyId)))
+            {
+                aiSectionsByPid.put(d.propertyId, d.sectionIds);
+            }
+            if (CmpAiFillMerge.DECISION_MANUAL.equals(d.decision)
+                    && !aiReasonByPid.containsKey(d.propertyId))
+            {
+                aiReasonByPid.put(d.propertyId, d.reasonCode);
+            }
+        }
+        // 人工草稿引用（MANUAL_DRAFT 态的来源回查）：请求携带的原始章节引用
+        Map<String, List<String>> draftSectionsByPid = manualDrafts == null
+                ? new LinkedHashMap<String, List<String>>() : manualDrafts;
+
+        Map<String, String> groupByPid = new LinkedHashMap<>();
+        Map<String, String> titleByPid = new LinkedHashMap<>();
+        for (JsonNode item : catalog.items())
+        {
+            String pid = item.path("propertyId").asText();
+            groupByPid.put(pid, item.path("groupId").asText());
+            titleByPid.put(pid, item.path("labelZh").asText());
+        }
+
+        // 分层（T1 契约 aiInferenceVsCmpVerification）：AI 推断原因仅两码——
+        // 判不清（AMBIGUOUS_TITLE）或无候选（NO_TITLE_MATCH）；其余（组合非法、
+        // 未知引用、重复决策、空章节、占用冲突、未返回）都是 CMP 校验层拒绝。
+        List<String> aiLayerCodes = java.util.Arrays.asList(
+                "AMBIGUOUS_TITLE", "NO_TITLE_MATCH");
+
+        List<AiFillEntry> entries = new ArrayList<>();
+        for (Map.Entry<String, String> e : outcome.finalStates.entrySet())
+        {
+            String pid = e.getKey();
+            String state = e.getValue();
+            AiFillEntry entry = new AiFillEntry();
+            entry.setPropertyId(pid);
+            entry.setGroupId(groupByPid.get(pid));
+            entry.setTitle(titleByPid.get(pid));
+            entry.setState(state);
+            CmpAiFillMerge.Rejection rej = rejectionByPid.get(pid);
+            if (CmpAiFillMerge.STATE_AI_FILLED.equals(state))
+            {
+                fillSourceRefs(entry, aiSectionsByPid.get(pid), sectionById);
+                entry.setReasonCode("CLEAR_TITLE_MATCH");
+                entry.setReasonLayer("AI_INFERENCE");
+            }
+            else if (CmpAiFillMerge.STATE_MANUAL_DRAFT.equals(state))
+            {
+                fillSourceRefs(entry, draftSectionsByPid.get(pid), sectionById);
+                entry.setReasonLayer("CMP_VERIFIED");
+            }
+            else if (CmpAiFillMerge.STATE_SAVED.equals(state))
+            {
+                entry.setReasonLayer("CMP_VERIFIED");
+            }
+            else
+            {
+                // AI 主动转人工（合法 MANUAL_REQUIRED 决策）→ 用 AI 推断原因码；
+                // 无该条决策 → CMP 判 NO_AI_DECISION；被预检拒绝 → 用拒绝原因（CMP 层）。
+                String aiReason = aiReasonByPid.get(pid);
+                String code = rej != null ? rej.reason
+                        : (aiReason != null ? aiReason : "NO_AI_DECISION");
+                entry.setReasonCode(code);
+                entry.setReasonLayer(rej != null ? "CMP_VERIFIED"
+                        : (aiLayerCodes.contains(code) ? "AI_INFERENCE" : "CMP_VERIFIED"));
+                if (rej != null)
+                {
+                    StringBuilder detail = new StringBuilder();
+                    if (rej.blockId != null)
+                    {
+                        detail.append("block ").append(rej.blockId).append(' ');
+                    }
+                    if (rej.sectionId != null)
+                    {
+                        detail.append("section ").append(rej.sectionId).append(' ');
+                    }
+                    if (rej.detail != null)
+                    {
+                        detail.append(rej.detail);
+                    }
+                    String d = detail.toString().trim();
+                    if (!d.isEmpty())
+                    {
+                        entry.setReasonDetail(d);
+                    }
+                }
+            }
+            entries.add(entry);
+        }
+        return entries;
+    }
+
+    private static void fillSourceRefs(AiFillEntry entry, List<String> secs,
+                                       Map<String, JsonNode> sectionById)
+    {
+        List<String> ids = new ArrayList<>();
+        List<String> numbers = new ArrayList<>();
+        List<Integer> pages = new ArrayList<>();
+        if (secs != null)
+        {
+            for (String s : secs)
+            {
+                ids.add(s);
+                JsonNode node = sectionById.get(s);
+                numbers.add(node == null ? null : node.path("number").asText(null));
+                JsonNode page = node == null ? null : node.get("headingPage");
+                pages.add(page == null || !page.canConvertToInt() ? null : page.asInt());
+            }
+        }
+        entry.setSectionIds(ids);
+        entry.setSectionNumbers(numbers);
+        entry.setSectionPages(pages);
+    }
+
+    private List<Map<String, Object>> toRejectionMaps(List<CmpAiFillMerge.Rejection> rejections)
+    {
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (CmpAiFillMerge.Rejection r : rejections)
+        {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("propertyId", r.propertyId);
+            m.put("reason", r.reason);
+            if (r.blockId != null)
+            {
+                m.put("blockId", r.blockId);
+            }
+            if (r.sectionId != null)
+            {
+                m.put("sectionId", r.sectionId);
+            }
+            if (r.detail != null)
+            {
+                m.put("detail", r.detail);
+            }
+            out.add(m);
+        }
+        return out;
+    }
+}

@@ -27,6 +27,9 @@ public class CmpProperties
     /** 结果核验有界读取 */
     private final Result result = new Result();
 
+    /** AI 填充（TASK-CMP-AI-FILL-05）：标题专用匹配端点，未配置时保留人工入口 */
+    private final Ai ai = new Ai();
+
     public Python getPython()
     {
         return python;
@@ -50,6 +53,11 @@ public class CmpProperties
     public Result getResult()
     {
         return result;
+    }
+
+    public Ai getAi()
+    {
+        return ai;
     }
 
     public static class Python
@@ -336,6 +344,86 @@ public class CmpProperties
         public void setMaxAssetBytes(long maxAssetBytes)
         {
             this.maxAssetBytes = maxAssetBytes;
+        }
+    }
+
+    /** AI 填充匹配端点配置（cmp.ai.*）。 */
+    public static class Ai
+    {
+        /** 匹配端点基址；空 = 未配置，保留人工入口（不调用真实 AI） */
+        private String baseUrl = "";
+
+        private int connectTimeoutMs = 3000;
+
+        private int readTimeoutMs = 20000;
+
+        /** 响应体上限 */
+        private int maxResponseBytes = 8 * 1024 * 1024;
+
+        /** 出站请求体 UTF-8 字节上限（r9：发包前拒绝） */
+        private int maxRequestBytes = 1024 * 1024;
+
+        /** 两棵树节点总数上限（r9：发包前拒绝） */
+        private int maxNodes = 2000;
+
+        public String getBaseUrl()
+        {
+            return baseUrl;
+        }
+
+        public void setBaseUrl(String baseUrl)
+        {
+            this.baseUrl = baseUrl;
+        }
+
+        public int getConnectTimeoutMs()
+        {
+            return connectTimeoutMs;
+        }
+
+        public void setConnectTimeoutMs(int connectTimeoutMs)
+        {
+            this.connectTimeoutMs = connectTimeoutMs;
+        }
+
+        public int getReadTimeoutMs()
+        {
+            return readTimeoutMs;
+        }
+
+        public void setReadTimeoutMs(int readTimeoutMs)
+        {
+            this.readTimeoutMs = readTimeoutMs;
+        }
+
+        public int getMaxResponseBytes()
+        {
+            return maxResponseBytes;
+        }
+
+        public void setMaxResponseBytes(int maxResponseBytes)
+        {
+            this.maxResponseBytes = maxResponseBytes;
+        }
+
+        public int getMaxRequestBytes()
+        {
+            return maxRequestBytes;
+        }
+
+        public void setMaxRequestBytes(int maxRequestBytes)
+        {
+            this.maxRequestBytes = maxRequestBytes;
+        }
+
+        public int getMaxNodes()
+        {
+            return maxNodes;
+        }
+
+        public void setMaxNodes(int maxNodes)
+        {
+            this.maxNodes = maxNodes;
         }
     }
 }

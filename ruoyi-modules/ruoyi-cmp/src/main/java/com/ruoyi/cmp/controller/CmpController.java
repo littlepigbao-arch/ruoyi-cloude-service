@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.ruoyi.cmp.domain.CmpDocument;
 import com.ruoyi.cmp.domain.CmpParseJob;
 import com.ruoyi.cmp.dto.DocumentView;
+import com.ruoyi.cmp.dto.AiFillPreviewRequest;
 import com.ruoyi.cmp.dto.ParseJobCreateRequest;
 import com.ruoyi.cmp.dto.ParseJobView;
 import com.ruoyi.cmp.dto.PropertyValueRequest;
@@ -11,6 +12,7 @@ import com.ruoyi.cmp.dto.PropertyValueView;
 import com.ruoyi.cmp.dto.ResultIdentity;
 import com.ruoyi.cmp.dto.StructureResponse;
 import com.ruoyi.cmp.mapper.CmpDocumentMapper;
+import com.ruoyi.cmp.service.CmpAiFillService;
 import com.ruoyi.cmp.service.CmpAssetService;
 import com.ruoyi.cmp.service.CmpException;
 import com.ruoyi.cmp.service.CmpParseJobService;
@@ -77,6 +79,15 @@ public class CmpController
         this.requirementOverviewService = requirementOverviewService;
         this.documentSummaryService = documentSummaryService;
         this.documentMapper = documentMapper;
+    }
+
+    /** AI 填充预览服务（TASK-CMP-AI-FILL-05）；可选依赖，测试可缺省。 */
+    private CmpAiFillService aiFillService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setAiFillService(CmpAiFillService aiFillService)
+    {
+        this.aiFillService = aiFillService;
     }
 
     // ---------------- A1-A3 文档 ----------------
@@ -281,6 +292,21 @@ public class CmpController
     public R<?> contentUsage(@PathVariable("documentId") String documentId) throws CmpException
     {
         return R.ok(requirementOverviewService.contentUsage(documentId));
+    }
+
+    /**
+     * AI 填充预览（TASK-CMP-AI-FILL-05）：构建两棵树 → AI 匹配 → 校验归并。
+     * AI 未配置或失败时整次失败（AI_FILL_*），人工填充入口不受影响。
+     */
+    @PostMapping("/documents/{documentId}/ai-fill/preview")
+    public R<?> aiFillPreview(@PathVariable("documentId") String documentId,
+                              @RequestBody AiFillPreviewRequest request) throws CmpException
+    {
+        if (aiFillService == null)
+        {
+            throw new CmpException(501, CmpAiFillService.AI_FILL, "AI 填充服务未装配");
+        }
+        return R.ok(aiFillService.preview(documentId, request));
     }
 
     /** 精确版本（含 v1 只读兼容）；行内 documentId 必须与路由全等 */

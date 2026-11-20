@@ -1,0 +1,155 @@
+{
+ "schemaVersion": 1,
+ "requestId": "req-cmp-ai-fill-05-t1",
+ "decisions": [
+  {
+   "propertyId": "CMP-REQ-0001",
+   "decision": "MATCHED",
+   "sectionIds": [
+    "S002"
+   ],
+   "reasonCode": "CLEAR_TITLE_MATCH"
+  },
+  {
+   "propertyId": "CMP-REQ-0004",
+   "decision": "MATCHED",
+   "sectionIds": [
+    "S003"
+   ],
+   "reasonCode": "CLEAR_TITLE_MATCH"
+  },
+  {
+   "propertyId": "CMP-REQ-0003",
+   "decision": "MATCHED",
+   "sectionIds": [
+    "S004"
+   ],
+   "reasonCode": "CLEAR_TITLE_MATCH"
+  },
+  {
+   "propertyId": "CMP-REQ-0005",
+   "decision": "MATCHED",
+   "sectionIds": [
+    "S006",
+    "S007"
+   ],
+   "reasonCode": "CLEAR_TITLE_MATCH"
+  },
+  {
+   "propertyId": "CMP-REQ-0017",
+   "decision": "MANUAL_REQUIRED",
+   "sectionIds": [],
+   "reasonCode": "AMBIGUOUS_TITLE"
+  },
+  {
+   "propertyId": "CMP-REQ-0024",
+   "decision": "MATCHED",
+   "sectionIds": [
+    "S013"
+   ],
+   "reasonCode": "CLEAR_TITLE_MATCH"
+  },
+  {
+   "propertyId": "CMP-REQ-0027",
+   "decision": "MATCHED",
+   "sectionIds": [
+    "S014"
+   ],
+   "reasonCode": "CLEAR_TITLE_MATCH"
+  },
+  {
+   "propertyId": "CMP-REQ-0030",
+   "decision": "MATCHED",
+   "sectionIds": [
+    "S016"
+   ],
+   "reasonCode": "CLEAR_TITLE_MATCH"
+  },
+  {
+   "propertyId": "CMP-REQ-0042",
+   "decision": "MATCHED",
+   "sectionIds": [
+    "S018"
+   ],
+   "reasonCode": "CLEAR_TITLE_MATCH"
+  },
+  {
+   "propertyId": "CMP-REQ-0043",
+   "decision": "MATCHED",
+   "sectionIds": [
+    "S019"
+   ],
+   "reasonCode": "CLEAR_TITLE_MATCH"
+  },
+  {
+   "propertyId": "CMP-REQ-0046",
+   "decision": "MATCHED",
+   "sectionIds": [
+    "S021"
+   ],
+   "reasonCode": "CLEAR_TITLE_MATCH"
+  },
+  {
+   "propertyId": "CMP-REQ-0047",
+   "decision": "MATCHED",
+   "sectionIds": [
+    "S022"
+   ],
+   "reasonCode": "CLEAR_TITLE_MATCH"
+  },
+  {
+   "propertyId": "CMP-REQ-0049",
+   "decision": "MATCHED",
+   "sectionIds": [
+    "S025"
+   ],
+   "reasonCode": "CLEAR_TITLE_MATCH"
+  },
+  {
+   "propertyId": "CMP-REQ-0029",
+   "decision": "MANUAL_REQUIRED",
+   "sectionIds": [],
+   "reasonCode": "AMBIGUOUS_TITLE"
+  },
+  {
+   "propertyId": "CMP-REQ-0031",
+   "decision": "MANUAL_REQUIRED",
+   "sectionIds": [],
+   "reasonCode": "AMBIGUOUS_TITLE"
+  },
+  {
+   "propertyId": "CMP-REQ-0009",
+   "decision": "MANUAL_REQUIRED",
+   "sectionIds": [],
+   "reasonCode": "AMBIGUOUS_TITLE"
+  },
+  {
+   "propertyId": "CMP-REQ-0010",
+   "decision": "MATCHED",
+   "sectionIds": [
+    "S010"
+   ],
+   "reasonCode": "CLEAR_TITLE_MATCH"
+  },
+  {
+   "propertyId": "CMP-REQ-0023",
+   "decision": "MANUAL_REQUIRED",
+   "sectionIds": [],
+   "reasonCode": "NO_TITLE_MATCH"
+  },
+  {
+   "propertyId": "CMP-REQ-0002",
+   "decision": "MANUAL_REQUIRED",
+   "sectionIds": [],
+   "reasonCode": "NO_TITLE_MATCH"
+  },
+  {
+   "propertyId": "CMP-REQ-0028",
+   "decision": "MATCHED",
+   "sectionIds": [
+    "S028"
+   ],
+   "reasonCode": "CLEAR_TITLE_MATCH"
+  }
+ ]
+}

@@ -82,6 +82,12 @@ public class CmpRequirementUsageService
             return truncated;
         }
 
+        /** 权威块占用（blockId → 占用条目集合；当前结果 v2 值 items[].blockId）。 */
+        public Map<String, Set<String>> getPropertyIdsByBlock()
+        {
+            return propertyIdsByBlock;
+        }
+
         /**
          * 是否**可用于写入判定**（复核 .cux2 P1-1）。
          *
@@ -153,7 +159,29 @@ public class CmpRequirementUsageService
             return new Usage(false, byProperty, byValue, false, "缺少完整结果身份，无法计算占用");
         }
 
-        List<CmpPropertyValue> rows = propertyValueMapper.selectVersionsByDocumentId(documentId);
+        return computeUsage(propertyValueMapper.selectVersionsByDocumentId(documentId), identity);
+    }
+
+    /**
+     * 计算占用（r11）：**基于调用方提供的同一份保存记录快照**。
+     *
+     * 供 AI 填充预览使用——条目级保护与块占用必须出自同一次读取，
+     * 否则两次查询之间的新保存会导致保护态与占用口径不一致（r11 复核 P1）。
+     * 判据（v2 / 同身份 / items[].blockId / 损坏行 / 截断）与本类完全一致——
+     * 这是唯一实现点，{@link #computeUsage(String, ResultIdentity)} 委托至此。
+     *
+     * @param rows     保存记录快照（调用方读取一次）
+     * @param identity 当前结果身份；为 null 时返回不可核验
+     */
+    public Usage computeUsage(List<CmpPropertyValue> rows, ResultIdentity identity)
+    {
+        Map<String, Set<String>> byProperty = new LinkedHashMap<>();
+        Map<String, Set<Long>> byValue = new LinkedHashMap<>();
+        if (identity == null || identity.getJobId() == null || identity.getAttemptNo() == null
+                || identity.getManifestSha256() == null)
+        {
+            return new Usage(false, byProperty, byValue, false, "缺少完整结果身份，无法计算占用");
+        }
         int scanned = 0;
         for (CmpPropertyValue row : rows)
         {
@@ -169,8 +197,8 @@ public class CmpRequirementUsageService
             if (blockIds == null)
             {
                 // 损坏行：不能当作"无占用"继续保存，错误需可定位到行
-                log.warn("CMP 占用不可核验 document={} valueId={} propertyId={}",
-                        documentId, row.getId(), row.getPropertyId());
+                log.warn("CMP 占用不可核验 valueId={} propertyId={}",
+                        row.getId(), row.getPropertyId());
                 return new Usage(false, byProperty, byValue, false,
                         "属性值 " + row.getId() + "（" + row.getPropertyId() + "）内容损坏或缺少 blockId");
             }
@@ -186,13 +214,13 @@ public class CmpRequirementUsageService
                 // 否则位于截断点之后的历史已用块会被误当空闲而重复保存。
                 // 这里继续扫描（只为给出可展示的子集）并用 truncated 明确标记；
                 // 写路径必须拒绝 truncated（isUsableForWrite()）。
-                log.warn("CMP 占用超过上限 document={} 上限={}（结果不完整，仅可展示）",
-                        documentId, MAX_USAGE_BLOCKS);
+                log.warn("CMP 占用超过上限 上限={}（结果不完整，仅可展示）",
+                        MAX_USAGE_BLOCKS);
                 return new Usage(true, byProperty, byValue, true,
                         "占用块数超过上限 " + MAX_USAGE_BLOCKS + "，结果不完整");
             }
         }
-        log.debug("CMP 占用计算完成 document={} 扫描v2行={} 块数={}", documentId, scanned, byProperty.size());
+        log.debug("CMP 占用计算完成 扫描v2行={} 块数={}", scanned, byProperty.size());
         return new Usage(true, byProperty, byValue, false, null);
     }
 
