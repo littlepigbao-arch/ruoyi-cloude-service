@@ -7,7 +7,8 @@ package com.ruoyi.cmp.ai;
  * <ul>
  * <li>AI_FILL_TRANSPORT：连接失败/超时</li>
  * <li>AI_FILL_PROTOCOL：响应非 JSON、结构不符或超过大小上限</li>
- * <li>AI_FILL_NOT_CONFIGURED：AI 匹配地址未配置（保留人工入口）</li>
+ * <li>AI_FILL_NOT_CONFIGURED：AI 匹配地址或服务凭据未配置（保留人工入口）</li>
+ * <li>AI_FILL_AUTH：平台返回 401/403 等服务鉴权失败（AG06，可辨识并保留人工入口）</li>
  * </ul>
  *
  * 日志只含错误码与尺寸，不含标题原文与响应内容（AF06 数据边界）。
@@ -48,5 +49,11 @@ public class CmpAiException extends Exception
     public static CmpAiException notConfigured(String message)
     {
         return new CmpAiException("AI_FILL_NOT_CONFIGURED", message);
+    }
+
+    /** AG06：平台服务鉴权失败（401/403）。 */
+    public static CmpAiException auth(String message)
+    {
+        return new CmpAiException("AI_FILL_AUTH", message);
     }
 }

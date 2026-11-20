@@ -86,6 +86,7 @@ public class CmpProperties
             this.baseUrl = baseUrl;
         }
 
+
         public int getConnectTimeoutMs()
         {
             return connectTimeoutMs;
@@ -353,6 +354,53 @@ public class CmpProperties
         /** 匹配端点基址；空 = 未配置，保留人工入口（不调用真实 AI） */
         private String baseUrl = "";
 
+        /**
+         * 完整调用路径（TASK-CMP-AI-AGENT-06 AG02）。空 = 使用历史默认
+         * {@code /internal/v1/cmp/title-mappings}（兼容 T5 本机桩）。
+         * 平台智能体的实际路径以 AG01 确认后的接口文档为准。
+         */
+        private String path = "";
+
+        /** HTTP 方法（POST/PUT）；默认 POST。 */
+        private String method = "POST";
+
+        /** 智能体标识（平台配置的 agentId 等）。空 = 不下发标识字段。 */
+        private String agentId = "";
+
+        /** 智能体标识放置位置：QUERY / HEADER / BODY / NONE。 */
+        private String agentIdLocation = "NONE";
+
+        /** 智能体标识在 HEADER/QUERY/BODY 中使用的字段名。 */
+        private String agentIdParam = "agentId";
+
+        /**
+         * 服务鉴权方式：NONE / HEADER / QUERY / BASIC。
+         * 凭据不落配置：只写环境变量名（tokenEnv/usernameEnv/passwordEnv）。
+         */
+        private String authMode = "NONE";
+
+        /** HEADER/QUERY 鉴权的字段名，如 Authorization。 */
+        private String authHeader = "Authorization";
+
+        /** HEADER/QUERY 鉴权前缀，如 "Bearer "。 */
+        private String authPrefix = "";
+
+        /** 凭据来源的环境变量名（不直接存凭据值）。 */
+        private String tokenEnv = "";
+
+        private String usernameEnv = "";
+
+        private String passwordEnv = "";
+
+        /**
+         * 结果提取路径（点号分隔，如 {@code data.output}）。空 = 响应本身即结果对象。
+         * 平台若把完整 JSON 放在某个文本字段里，用 {@code data.output} + parseText=true。
+         */
+        private String resultPath = "";
+
+        /** 提取到的字段是否为 JSON 文本（需二次解析）。 */
+        private boolean resultParseText = false;
+
         private int connectTimeoutMs = 3000;
 
         private int readTimeoutMs = 20000;
@@ -374,6 +422,136 @@ public class CmpProperties
         public void setBaseUrl(String baseUrl)
         {
             this.baseUrl = baseUrl;
+        }
+
+        public String getPath()
+        {
+            return path;
+        }
+
+        public void setPath(String path)
+        {
+            this.path = path;
+        }
+
+        public String getMethod()
+        {
+            return method;
+        }
+
+        public void setMethod(String method)
+        {
+            this.method = method;
+        }
+
+        public String getAgentId()
+        {
+            return agentId;
+        }
+
+        public void setAgentId(String agentId)
+        {
+            this.agentId = agentId;
+        }
+
+        public String getAgentIdLocation()
+        {
+            return agentIdLocation;
+        }
+
+        public void setAgentIdLocation(String agentIdLocation)
+        {
+            this.agentIdLocation = agentIdLocation;
+        }
+
+        public String getAgentIdParam()
+        {
+            return agentIdParam;
+        }
+
+        public void setAgentIdParam(String agentIdParam)
+        {
+            this.agentIdParam = agentIdParam;
+        }
+
+        public String getAuthMode()
+        {
+            return authMode;
+        }
+
+        public void setAuthMode(String authMode)
+        {
+            this.authMode = authMode;
+        }
+
+        public String getAuthHeader()
+        {
+            return authHeader;
+        }
+
+        public void setAuthHeader(String authHeader)
+        {
+            this.authHeader = authHeader;
+        }
+
+        public String getAuthPrefix()
+        {
+            return authPrefix;
+        }
+
+        public void setAuthPrefix(String authPrefix)
+        {
+            this.authPrefix = authPrefix;
+        }
+
+        public String getTokenEnv()
+        {
+            return tokenEnv;
+        }
+
+        public void setTokenEnv(String tokenEnv)
+        {
+            this.tokenEnv = tokenEnv;
+        }
+
+        public String getUsernameEnv()
+        {
+            return usernameEnv;
+        }
+
+        public void setUsernameEnv(String usernameEnv)
+        {
+            this.usernameEnv = usernameEnv;
+        }
+
+        public String getPasswordEnv()
+        {
+            return passwordEnv;
+        }
+
+        public void setPasswordEnv(String passwordEnv)
+        {
+            this.passwordEnv = passwordEnv;
+        }
+
+        public String getResultPath()
+        {
+            return resultPath;
+        }
+
+        public void setResultPath(String resultPath)
+        {
+            this.resultPath = resultPath;
+        }
+
+        public boolean isResultParseText()
+        {
+            return resultParseText;
+        }
+
+        public void setResultParseText(boolean resultParseText)
+        {
+            this.resultParseText = resultParseText;
         }
 
         public int getConnectTimeoutMs()

@@ -82,10 +82,9 @@ public class CmpServiceConfig
     @Bean
     public CmpAiClient cmpAiClient(CmpProperties props)
     {
-        CmpProperties.Ai ai = props.getAi();
-        // r10：正式 Bean 必须携带出站请求体上限（发包前拒绝超限请求）
-        return new HttpCmpAiClient(ai.getBaseUrl(), ai.getConnectTimeoutMs(),
-                ai.getReadTimeoutMs(), ai.getMaxResponseBytes(), ai.getMaxRequestBytes());
+        // AG06：协议差异（完整路径/方法/智能体标识/服务鉴权/结果提取路径）全部由
+        // cmp.ai.* 配置注入；凭据只从环境变量读取（HttpCmpAiClient.from）。
+        return HttpCmpAiClient.from(props);
     }
 
     /**
