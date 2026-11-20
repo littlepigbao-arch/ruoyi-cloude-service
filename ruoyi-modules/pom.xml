@@ -15,6 +15,7 @@
         <module>ruoyi-file</module>
         <module>ruoyi-ai</module>
         <module>ruoyi-cmp</module>
+        <module>ruoyi-inventory</module>
     </modules>
 
     <artifactId>ruoyi-modules</artifactId>
