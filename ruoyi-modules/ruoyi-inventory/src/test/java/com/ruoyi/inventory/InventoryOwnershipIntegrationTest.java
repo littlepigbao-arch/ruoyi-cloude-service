@@ -13,6 +13,7 @@ import org.springframework.web.context.WebApplicationContext;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -28,6 +29,9 @@ public class InventoryOwnershipIntegrationTest
 {
     private static final String JOB_ID = "11111111-2222-3333-4444-555555555555";
     private static final String OTHER_JOB_ID = "22222222-3333-4444-5555-666666666666";
+    private static final String CMP_ID = "33333333-4444-5555-6666-777777777777";
+    /** 模拟 MinIO 短时下载地址（上游 302 的 Location）。 */
+    private static final String REDIRECT_URL = "http://minio.local:9000/c919-inventory/report.xlsx?X-Amz-Signature=demo";
 
     @Autowired
     private WebApplicationContext context;
@@ -60,6 +64,35 @@ public class InventoryOwnershipIntegrationTest
                 org.mockito.ArgumentMatchers.anyBoolean()))
                 .thenAnswer(invocation -> new InventoryClient.Result(200, "application/json", null, null,
                         ("{\"status\":\"succeeded\",\"job_id\":\"" + JOB_ID + "\"}").getBytes()));
+        org.mockito.Mockito.when(client.exchange(
+                org.mockito.ArgumentMatchers.eq("POST"),
+                org.mockito.ArgumentMatchers.eq("/comparisons"),
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.anyBoolean()))
+                .thenAnswer(invocation -> new InventoryClient.Result(202, "application/json", null, null,
+                        ("{\"status\":\"queued\",\"comparison_id\":\"" + CMP_ID + "\"}").getBytes()));
+    }
+
+    /** 以指定账号身份发请求（与生产一致：网关注入 user_id / 用户名头）。 */
+    private static org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder asUser(
+            org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder builder,
+            String userId, String userName)
+    {
+        return builder
+                .header(com.ruoyi.common.core.constant.SecurityConstants.DETAILS_USER_ID, userId)
+                .header(com.ruoyi.common.core.constant.SecurityConstants.DETAILS_USERNAME, userName);
+    }
+
+    private void submitComparisonAsUserA() throws Exception
+    {
+        mvc.perform(asUser(post("/v1/comparisons"), "1001", "userA")
+                .contentType(MediaType.MULTIPART_FORM_DATA)
+                .header("Idempotency-Key", CMP_ID)
+                .content(new byte[0]))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.comparison_id").value(CMP_ID));
     }
 
     private void submitAsUserA() throws Exception
@@ -137,5 +170,69 @@ public class InventoryOwnershipIntegrationTest
         // 不带身份头（网关必然注入；缺失按拒绝处理）
         mvc.perform(get("/v1/jobs/" + JOB_ID))
                 .andExpect(status().isForbidden());
+    }
+
+    // ------------------------------------------------------------ 补充：重复提交的归属核对
+
+    @Test
+    void ownerRetryWithSameKeySucceeds() throws Exception
+    {
+        submitAsUserA();
+        // 本人沿用同一幂等键重试：仍返回原任务（202），不被归属校验拦截
+        mvc.perform(asUser(post("/v1/jobs"), "1001", "userA")
+                .contentType(MediaType.APPLICATION_JSON)
+                .header("Idempotency-Key", JOB_ID)
+                .content("{\"file_no\":\"E-C971JB118\",\"version\":\"A\",\"msn\":\"MSN00060\"}"))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.job_id").value(JOB_ID));
+    }
+
+    @Test
+    void submitWithKeyOwnedByOtherUserIsForbidden() throws Exception
+    {
+        submitAsUserA();
+        // 他人用同一幂等键提交：上游会返回 A 的任务，服务端必须拦下（403），不把上游响应转发给 B
+        mvc.perform(asUser(post("/v1/jobs"), "1002", "userB")
+                .contentType(MediaType.APPLICATION_JSON)
+                .header("Idempotency-Key", JOB_ID)
+                .content("{\"file_no\":\"E-C971JB118\",\"version\":\"A\",\"msn\":\"MSN00060\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(403));
+    }
+
+    // ------------------------------------------------------------ 补充：MinIO 302 下载
+
+    @Test
+    void jobDownloadRedirectPreservesLocation() throws Exception
+    {
+        submitAsUserA();
+        org.mockito.Mockito.when(client.exchange(
+                org.mockito.ArgumentMatchers.eq("GET"),
+                org.mockito.ArgumentMatchers.eq("/jobs/" + JOB_ID + "/download"),
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.anyBoolean()))
+                .thenReturn(InventoryClient.Result.redirect(REDIRECT_URL));
+        mvc.perform(asUser(get("/v1/jobs/" + JOB_ID + "/download"), "1001", "userA"))
+                .andExpect(status().isFound())
+                .andExpect(header().string("Location", REDIRECT_URL));
+    }
+
+    @Test
+    void comparisonDownloadRedirectPreservesLocation() throws Exception
+    {
+        submitComparisonAsUserA();
+        org.mockito.Mockito.when(client.exchange(
+                org.mockito.ArgumentMatchers.eq("GET"),
+                org.mockito.ArgumentMatchers.eq("/comparisons/" + CMP_ID + "/download"),
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.anyBoolean()))
+                .thenReturn(InventoryClient.Result.redirect(REDIRECT_URL));
+        mvc.perform(asUser(get("/v1/comparisons/" + CMP_ID + "/download"), "1001", "userA"))
+                .andExpect(status().isFound())
+                .andExpect(header().string("Location", REDIRECT_URL));
     }
 }

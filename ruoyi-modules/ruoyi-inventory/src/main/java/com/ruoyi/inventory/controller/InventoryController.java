@@ -108,12 +108,12 @@ public class InventoryController
         return passthrough(client.exchange("POST", "/jobs/" + segment(jobId) + "/continue", null, null, null, false));
     }
 
-    /** 下载生成结果 ZIP（仅任务归属人；兼容上游 302 短时地址与 200 直传）。 */
+    /** 下载生成结果 ZIP（仅任务归属人；上游 302 → 透传 Location 给浏览器，200 → 直传字节）。 */
     @GetMapping("/jobs/{jobId}/download")
     public ResponseEntity<byte[]> downloadJob(@PathVariable String jobId) throws InventoryClientException
     {
         ownership.requireOwner(segment(jobId), InventoryOwnershipService.KIND_JOB);
-        return passthroughDownload(client.exchange("GET", "/jobs/" + segment(jobId) + "/download", null, null, null, true));
+        return passthrough(client.exchange("GET", "/jobs/" + segment(jobId) + "/download", null, null, null, true));
     }
 
     // ---------------- 差异比较 ----------------
@@ -140,12 +140,12 @@ public class InventoryController
         return passthrough(client.exchange("GET", "/comparisons/" + segment(comparisonId), null, null, null, false));
     }
 
-    /** 下载比对报告（仅任务归属人）。 */
+    /** 下载比对报告（仅任务归属人；上游 302 → 透传 Location 给浏览器，200 → 直传字节）。 */
     @GetMapping("/comparisons/{comparisonId}/download")
     public ResponseEntity<byte[]> downloadComparison(@PathVariable String comparisonId) throws InventoryClientException
     {
         ownership.requireOwner(segment(comparisonId), InventoryOwnershipService.KIND_COMPARISON);
-        return passthroughDownload(
+        return passthrough(
                 client.exchange("GET", "/comparisons/" + segment(comparisonId) + "/download", null, null, null, true));
     }
 

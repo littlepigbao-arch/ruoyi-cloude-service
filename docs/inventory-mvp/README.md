@@ -41,11 +41,16 @@ RuoYi-Cloud 新模块 `ruoyi-inventory`，转发内网 8848 清册服务（`/api
   登记失败返回 503——重试沿用幂等键拿回同一任务再登记，不产生重复任务。
 - **读取校验**：`GET /v1/jobs/{id}`、`continue`、`download` 与比较的 status/download
   前校验 owner（本人或超管 `SecurityUtils.isAdmin`），非本人 403（`{"code":403,"msg":...}`）。
+- **重复提交核对**：`insertIgnore` 后回查归属——本人重试沿用幂等键返回原任务（202）；
+  他人同键提交 403（拦下上游响应，不泄漏他账号任务状态），客户端换新键后即得新任务。
+- **下载重定向**：ZIP / 报告下载把上游 302 的 `Location`（MinIO 短时地址）原样透传给浏览器，
+  200 直传字节；集成测试覆盖两个下载接口的 302 用例。
 - **fail-closed**：无归属记录的历史任务/他平台任务一律 403；引用的参考软件清册
   （`previous_software_id`）须为本账号上传，否则 403。
 - 身份来源与生产一致：网关注入 `user_id` 头 → `HeaderInterceptor` → `SecurityUtils`。
-- 测试：`InventoryOwnershipIntegrationTest`（H2 内存库 + 上游替身，双账号 5 用例）
-  + `TaskJsonTest`（ID 提取 6 用例），回退归属校验后 3 用例按预期失败。
+- 测试：`InventoryOwnershipIntegrationTest`（H2 内存库 + 上游替身，双账号 9 用例，
+  含重复提交核对与 302 下载透传）+ `TaskJsonTest`（ID 提取 6 用例），
+  回退归属校验后相关用例按预期失败。
 - **现场待办**：真实网关 + MySQL 上跑双账号验收（账号 A 提交，账号 B 查询/下载被拒）。
 
 

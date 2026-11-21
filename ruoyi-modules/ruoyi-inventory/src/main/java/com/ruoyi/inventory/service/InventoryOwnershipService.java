@@ -10,7 +10,8 @@ import org.springframework.stereotype.Service;
  * 任务归属服务：转发服务对所有用户共用同一个 8848 服务端密钥，
  * 任务级的账号隔离由本服务承担——提交时记录 owner，读取时校验。
  *
- * 判定规则：任务归属人本人，或超级管理员（userId=1，RuoYi 惯例）可访问；
+ * 判定规则：任务归属人本人，或超级管理员（RuoYi SecurityUtils.isAdmin）可访问；
+ * 重复提交时核对归属——本人重试返回原任务，他人同键提交 403（拦下上游响应）；
  * 记录失败按“暂不可用”处理（提交方收到 503，重试沿用幂等键拿回同一任务再登记）。
  *
  * @author ruoyi
@@ -45,6 +46,16 @@ public class InventoryOwnershipService
         try
         {
             mapper.insertIgnore(owner);
+            InventoryTaskOwner existing = mapper.selectByTaskId(taskId);
+            if (existing != null && !userId.equals(existing.getUserId()))
+            {
+                // 同一幂等键已归属其他账号：拦下上游响应（内含他账号任务状态），客户端换新键即得新任务
+                throw new InventoryOwnershipException(true, "该任务标识已归属其他账号，请更换文件或参数重新提交");
+            }
+        }
+        catch (InventoryOwnershipException e)
+        {
+            throw e;
         }
         catch (Exception e)
         {
