@@ -17,10 +17,10 @@
         values (#{taskId}, #{taskKind}, #{userId}, #{userName})
     </insert>
 
-    <select id="selectByTaskId" parameterType="String" resultMap="OwnerResult">
+    <select id="selectByTask" resultMap="OwnerResult">
         select task_id, task_kind, user_id, user_name, created_at
         from inventory_task_owner
-        where task_id = #{taskId}
+        where task_kind = #{taskKind} and task_id = #{taskId}
     </select>
 
 </mapper>

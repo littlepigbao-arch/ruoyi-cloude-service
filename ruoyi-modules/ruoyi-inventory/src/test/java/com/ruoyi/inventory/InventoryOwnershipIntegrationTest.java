@@ -36,7 +36,7 @@ public class InventoryOwnershipIntegrationTest
     @Autowired
     private WebApplicationContext context;
 
-    /** 上游替身：提交固定成功并返回 job_id；其余返回 succeeded。 */
+    /** 上游替身：提交固定成功，任务 ID 按上游契约取幂等键（canonical_id(idempotency_key)）。 */
     @MockBean
     private InventoryClient client;
 
@@ -54,7 +54,8 @@ public class InventoryOwnershipIntegrationTest
                 org.mockito.ArgumentMatchers.any(),
                 org.mockito.ArgumentMatchers.anyBoolean()))
                 .thenAnswer(invocation -> new InventoryClient.Result(202, "application/json", null, null,
-                        ("{\"status\":\"queued\",\"job_id\":\"" + JOB_ID + "\"}").getBytes()));
+                        ("{\"status\":\"queued\",\"job_id\":\""
+                                + (String) invocation.getArgument(2) + "\"}").getBytes()));
         org.mockito.Mockito.when(client.exchange(
                 org.mockito.ArgumentMatchers.eq("GET"),
                 org.mockito.ArgumentMatchers.anyString(),
@@ -72,7 +73,8 @@ public class InventoryOwnershipIntegrationTest
                 org.mockito.ArgumentMatchers.any(),
                 org.mockito.ArgumentMatchers.anyBoolean()))
                 .thenAnswer(invocation -> new InventoryClient.Result(202, "application/json", null, null,
-                        ("{\"status\":\"queued\",\"comparison_id\":\"" + CMP_ID + "\"}").getBytes()));
+                        ("{\"status\":\"queued\",\"comparison_id\":\""
+                                + (String) invocation.getArgument(2) + "\"}").getBytes()));
     }
 
     /** 以指定账号身份发请求（与生产一致：网关注入 user_id / 用户名头）。 */
@@ -234,5 +236,26 @@ public class InventoryOwnershipIntegrationTest
         mvc.perform(asUser(get("/v1/comparisons/" + CMP_ID + "/download"), "1001", "userA"))
                 .andExpect(status().isFound())
                 .andExpect(header().string("Location", REDIRECT_URL));
+    }
+
+    // ------------------------------------------------------------ 补充：同键跨种类（job / comparison 各自独立归属）
+
+    @Test
+    void sameKeyAcrossKindsIsIndependent() throws Exception
+    {
+        // 同一账号把同一个幂等键先后用于生成与比对（8848 以幂等键作任务 ID：
+        // job_id 与 comparison_id 相同）——两类任务的归属必须互不覆盖
+        submitAsUserA();
+        mvc.perform(asUser(post("/v1/comparisons"), "1001", "userA")
+                .contentType(MediaType.MULTIPART_FORM_DATA)
+                .header("Idempotency-Key", JOB_ID)
+                .content(new byte[0]))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.comparison_id").value(JOB_ID));
+        // 修复前：comparison 查询命中 job 的归属记录，种类不匹配 403
+        mvc.perform(asUser(get("/v1/comparisons/" + JOB_ID), "1001", "userA"))
+                .andExpect(status().isOk());
+        mvc.perform(asUser(get("/v1/jobs/" + JOB_ID), "1001", "userA"))
+                .andExpect(status().isOk());
     }
 }

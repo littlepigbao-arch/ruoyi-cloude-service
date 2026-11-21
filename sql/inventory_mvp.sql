@@ -23,6 +23,8 @@ CREATE TABLE IF NOT EXISTS inventory_task_owner (
     user_id    BIGINT      NOT NULL COMMENT '归属用户ID',
     user_name  VARCHAR(64) NULL COMMENT '归属用户名（审计）',
     created_at DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '记录时间',
-    PRIMARY KEY (task_id),
+    -- 生成与比较的任务 ID 同源于幂等键（canonical_id）：同一账号复用同一键时
+    -- 两类任务各自登记，互不覆盖，因此主键必须含 task_kind
+    PRIMARY KEY (task_kind, task_id),
     KEY idx_inv_owner_user (user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='单机清册任务归属表';

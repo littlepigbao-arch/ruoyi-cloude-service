@@ -1,6 +1,5 @@
 package com.ruoyi.inventory.service;
 
-import com.ruoyi.common.core.utils.StringUtils;
 import com.ruoyi.common.security.utils.SecurityUtils;
 import com.ruoyi.inventory.domain.InventoryTaskOwner;
 import com.ruoyi.inventory.mapper.InventoryTaskOwnerMapper;
@@ -46,7 +45,7 @@ public class InventoryOwnershipService
         try
         {
             mapper.insertIgnore(owner);
-            InventoryTaskOwner existing = mapper.selectByTaskId(taskId);
+            InventoryTaskOwner existing = mapper.selectByTask(taskId, taskKind);
             if (existing != null && !userId.equals(existing.getUserId()))
             {
                 // 同一幂等键已归属其他账号：拦下上游响应（内含他账号任务状态），客户端换新键即得新任务
@@ -79,7 +78,7 @@ public class InventoryOwnershipService
         InventoryTaskOwner owner;
         try
         {
-            owner = mapper.selectByTaskId(taskId);
+            owner = mapper.selectByTask(taskId, taskKind);
         }
         catch (Exception e)
         {
@@ -93,16 +92,6 @@ public class InventoryOwnershipService
         if (!userId.equals(owner.getUserId()))
         {
             throw new InventoryOwnershipException(true, "无权访问他人的清册任务");
-        }
-        voidCheckKind(owner, taskKind);
-    }
-
-    /** 归属记录的种类与访问路径不一致视为拒绝（防止串种类访问）。 */
-    private void voidCheckKind(InventoryTaskOwner owner, String taskKind)
-    {
-        if (StringUtils.isNotEmpty(owner.getTaskKind()) && !owner.getTaskKind().equals(taskKind))
-        {
-            throw new InventoryOwnershipException(true, "无权访问该清册任务");
         }
     }
 
