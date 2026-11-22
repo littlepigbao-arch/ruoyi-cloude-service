@@ -52,6 +52,8 @@ public class AgentRunService implements DisposableBean {
     public boolean sheetRenameActionsEnabled(){return controlled!=null&&controlled.sheetRenameActionsEnabled();}
     public ObjectNode createControlled(ObjectNode request,long user){require(controlled!=null,"CONTROLLED_DISABLED");return controlled.create(request,user);}
     public ArrayNode resultArtifacts(long workbook,long user){require(controlled!=null,"CONTROLLED_DISABLED");return controlled.resultArtifacts(workbook,user);}
+    /** C4-A read-only preview list: gated by the master switch only (decision A), independent of write capabilities. */
+    public ObjectNode readOnlyResults(long workbook,long user){require(controlled!=null,"CONTROLLED_DISABLED");return controlled.readOnlyResults(workbook,user);}
     public ObjectNode claimControlled(String id,long user,ObjectNode request){require(controlled!=null,"CONTROLLED_DISABLED");return controlled.claim(id,user,request);}
     public ObjectNode receiptControlled(String id,long user,ObjectNode request){require(controlled!=null,"CONTROLLED_DISABLED");return controlled.receipt(id,user,request,this::completeStep);}
     public ObjectNode uncertainControlled(String id,long user,ObjectNode request){require(controlled!=null,"CONTROLLED_DISABLED");return controlled.uncertain(id,user,request);}
@@ -113,7 +115,8 @@ public class AgentRunService implements DisposableBean {
         return tx.execute(txStatus->{guard.lock(workbook,user);List<Map<String,Object>> rows=store.db.queryForList("select run_id,request_hash from ai_agent_run where user_id=? and request_id=?",user,requestId);
             if(rows.isEmpty())return obj().put("status","UNRESOLVED").put("requestId",requestId).put("creationVerified",false);
             ObjectNode r=store.locked(String.valueOf(rows.get(0).get("run_id")));boolean direct="CONTROLLED_WRITE".equals(r.path("kind").asText());
-            require(direct=="CONTROLLED_WRITE".equals(kind)&&r.path("workbookId").asLong()==workbook&&r.path("branchId").asLong()==request.path("branchId").asLong(),"WRITE_IDEMPOTENCY_CONFLICT: 请求归属不一致");
+            String storedKind=r.path("kind").asText("PLAN_AGENT");
+            require(kind.equals(storedKind)&&r.path("workbookId").asLong()==workbook&&r.path("branchId").asLong()==request.path("branchId").asLong(),"WRITE_IDEMPOTENCY_CONFLICT: 请求归属不一致");
             require((direct?WriteManifest.digest(request):hash(request)).equals(String.valueOf(rows.get(0).get("request_hash"))),"WRITE_IDEMPOTENCY_CONFLICT: 请求参数不一致");
             ObjectNode result=view(r);result.put("requestId",requestId);return obj().put("creationVerified",true).put("requestId",requestId).set("run",result);
         });
@@ -244,7 +247,7 @@ public class AgentRunService implements DisposableBean {
     private static boolean terminal(JsonNode r){return Arrays.asList("COMPLETED","CANCELLED","FAILED").contains(r.path("status").asText());}
     private void pause(ObjectNode r,String why){r.put("status","PAUSED").put("message",why);store.event(r,"PAUSED",why);}
     private void finish(ObjectNode r,String status,String why){r.put("status",status).put("message",why);store.db.update("update ai_agent_lease set run_id=null,expires_at=0 where workbook_id=? and run_id=?",r.path("workbookId").asLong(),r.path("runId").asText());store.event(r,status,why);}
-    private ObjectNode view(ObjectNode r){ObjectNode v=r.deepCopy();v.remove(Arrays.asList("initialSnapshot","expectedSnapshot","proposal","requestHash"));if(v.has("call")){ObjectNode c=(ObjectNode)v.get("call");c.remove("claimToken");}if(v.path("unresolvedLegacyCall").isObject())((ObjectNode)v.get("unresolvedLegacyCall")).remove("claimToken");return v;}
+    private ObjectNode view(ObjectNode r){ObjectNode v=r.deepCopy();v.remove(Arrays.asList("initialSnapshot","expectedSnapshot","proposal","requestHash","batchPlan","batchPlanId","batchPlanSheetIndex"));if(v.has("call")){ObjectNode c=(ObjectNode)v.get("call");c.remove("claimToken");}if(v.path("unresolvedLegacyCall").isObject())((ObjectNode)v.get("unresolvedLegacyCall")).remove("claimToken");return v;}
     private String scanAfterRunId="";
     @Scheduled(fixedDelay=1500)
     public void tick(){try{if(!recoveryAvailable())return;List<Map<String,Object>> runs=store.db.queryForList("select run_id,user_id from ai_agent_run where run_id>? and status in ('QUEUED','PREPARING','PLANNING','EXECUTING','REPLANNING','VERIFYING','CANCELLING','PAUSED','WAITING_USER') order by run_id limit 20",scanAfterRunId);if(runs.isEmpty()){scanAfterRunId="";return;}for(Map<String,Object> row:runs){String id=String.valueOf(row.get("run_id"));scanAfterRunId=id;long user=((Number)row.get("user_id")).longValue();try{ObjectNode job=mutate(id,user,this::advance);if(job!=null&&!planning.submit(()->{try{plan(job,user);}catch(Exception failure){LOG.warn("Agent planning {} failed after dispatch: {}",id,failure.getMessage());}})){
