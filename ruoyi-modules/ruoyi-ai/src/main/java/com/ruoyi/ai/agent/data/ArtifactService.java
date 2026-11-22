@@ -199,6 +199,16 @@ public class ArtifactService {
      * the duplicate check is harmless and keeps this gate usable standalone.
      */
     public void assertReadable(String id, long userId) { readableRow(id, userId); }
+    /** C4-A read-only result list: metadata-only variant of the unified state gate - same ownership, TTL,
+     *  status and dependency invalidation verdicts as {@link #assertReadable} (shared requireReadableState),
+     *  but the SELECT never projects content_json/lineage_json, so list generation stays bounded regardless
+     *  of inline artifact size and inline content is never read on the list path. */
+    public void assertReadableMetadata(String id, long userId) {
+        require(id != null && !id.trim().isEmpty(), "ARTIFACT_ID_REQUIRED: 缺少制品标识");
+        List<Map<String, Object>> rows = db.queryForList("select artifact_id,user_id,status,cast(round(unix_timestamp(expires_at)*1000) as signed) as expires_at from ai_analysis_artifact where artifact_id=?", id);
+        require(!rows.isEmpty() && ((Number) rows.get(0).get("user_id")).longValue() == userId, "ARTIFACT_FORBIDDEN: 制品不存在或仅制品所有者可访问");
+        requireReadableState(id, userId, rows.get(0));
+    }
     /** Keyset paging over stable ascending chunk_index: cursor is the previous page's nextCursor (null = first page), one chunk per page. */
     public ObjectNode readChunkPage(String id, long userId, Long cursor) { return readChunkPage(id, userId, cursor, null); }
     /** C3-review F2: precision-preserving variant for consumers whose cell values must survive the read

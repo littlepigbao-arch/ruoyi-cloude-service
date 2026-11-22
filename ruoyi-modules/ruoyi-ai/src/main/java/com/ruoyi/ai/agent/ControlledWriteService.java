@@ -2,6 +2,7 @@ package com.ruoyi.ai.agent;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.*;
+import com.ruoyi.ai.agent.data.ArtifactService;
 import com.ruoyi.ai.domain.AiWorkbook;
 import com.ruoyi.ai.mapper.*;
 import com.ruoyi.ai.util.ContentHashUtils;
@@ -30,9 +31,9 @@ public class ControlledWriteService {
     @Value("${ai.agent.b9-result-enabled:false}") private boolean b9ResultEnabled;
     @Value("${ai.agent.b9-result-sheet-enabled:false}") private boolean b9ResultSheetEnabled;
     private final AgentStore store;private final StableEffectLedger effects;private final AgentWriteGuard guard;private final AiWorkbookMapper workbooks;
-    private final WorkbookVersionMapper versions;private final TransactionTemplate tx;
+    private final WorkbookVersionMapper versions;private final TransactionTemplate tx;private final ArtifactService readOnlyArtifacts;
     @Value("${ai.agent.controlled-writes-enabled:false}") private boolean enabled;
-    public ControlledWriteService(AgentStore store,AgentWriteGuard guard,AiWorkbookMapper workbooks,WorkbookVersionMapper versions,PlatformTransactionManager manager){this.store=store;this.effects=store==null?null:new StableEffectLedger(store.db);this.guard=guard;this.workbooks=workbooks;this.versions=versions;tx=new TransactionTemplate(manager);tx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);}
+    public ControlledWriteService(AgentStore store,AgentWriteGuard guard,AiWorkbookMapper workbooks,WorkbookVersionMapper versions,PlatformTransactionManager manager){this.store=store;this.effects=store==null?null:new StableEffectLedger(store.db);this.readOnlyArtifacts=store==null?null:new ArtifactService(store.db);this.guard=guard;this.workbooks=workbooks;this.versions=versions;tx=new TransactionTemplate(manager);tx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);}
     public boolean enabled(){return enabled;}
     boolean b5FormatOpen(){return B5_FORMAT_OPEN;}
     public boolean formatActionsEnabled(){return enabled()&&b5FormatOpen();}
@@ -169,6 +170,72 @@ public class ControlledWriteService {
         }catch(IllegalArgumentException ineligible){/* An old, non-dataset or untracked Artifact is not a selectable result. */}}
         return out;
     });}
+    // C4-A read-only result list: independent preview list for the product page, gated ONLY by the master
+    // switch (ai.agent.enabled via the guard, decision A). It never consults the B9 write-back budget or any
+    // write capability switch, and it never materializes artifact content: one metadata-only SQL joins the
+    // artifact metadata columns, the chunked envelope skeleton (data.rows already empty, used only for
+    // columns) and the run's JSON_EXTRACT fields; inline candidates' content_json is never projected.
+    // Qualification runs BEFORE the storage-kind branch for every candidate: the read-only tool policy and
+    // assertReadableMetadata (the C1 unified state gate's metadata-only variant, shared requireReadableState)
+    // decide ownership/TTL/status/dependency first, so excluded.inline counts only inline candidates that
+    // passed qualification - expired, invalidated, TTL-stale, dependency-stale, unknown-tool or write-history
+    // inlines are rejected like any other ineligible candidate instead of being reported as "inline only".
+    // Write-back keeps its own list, budget and server-side revalidation, untouched.
+    public ObjectNode readOnlyResults(long workbook,long user){require(guard.enabled(),"AI_CAPABILITY_BLOCKED: 只读结果预览未开放");return tx.execute(status->{
+        guard.lock(workbook,user);AiWorkbook book=workbooks.selectByIdForUpdate(workbook,user);ObjectNode binding=obj().put("userId",user).put("workbookId",workbook).put("branchId",book.getCurrentBranchId());
+        Map<String,Object> state=current(binding);String revision=hash(parse(String.valueOf(state.get("content"))));
+        List<Map<String,Object>> candidates=store.db.queryForList(
+            "select a.artifact_id,a.storage_kind,a.row_count,a.source_revision,a.run_id,"
+            +"coalesce(JSON_UNQUOTE(JSON_EXTRACT(r.state_json,'$.goal')),'') as run_goal,"
+            +"JSON_EXTRACT(r.state_json,'$.plan.steps[*].tool') as plan_tools,"
+            +"JSON_EXTRACT(r.state_json,'$.completedSteps[*].tool') as step_tools,"
+            +"case when a.storage_kind='chunked' then a.content_json end as skeleton_json "
+            +"from ai_analysis_artifact a join ai_agent_run r on r.run_id=a.run_id and r.user_id=a.user_id "
+            +"where a.user_id=? and r.workbook_id=? and r.branch_id=? and r.status='COMPLETED' and a.source_revision=? "
+            +"and JSON_UNQUOTE(JSON_EXTRACT(r.state_json,'$.revision'))=? "
+            +"and coalesce(JSON_UNQUOTE(JSON_EXTRACT(r.state_json,'$.kind')),'')<>'CONTROLLED_WRITE' "
+            +"and JSON_CONTAINS_PATH(r.state_json,'one','$.lastControlledResult')=0 "
+            +"and JSON_LENGTH(JSON_EXTRACT(r.state_json,'$.plan.steps'))>0 "
+            +"and JSON_LENGTH(coalesce(JSON_EXTRACT(r.state_json,'$.plan.steps[*].tool'),JSON_ARRAY()))=JSON_LENGTH(JSON_EXTRACT(r.state_json,'$.plan.steps')) "
+            +"and JSON_SEARCH(JSON_EXTRACT(r.state_json,'$.plan.steps[*].tool'),'one','apply_actions') is null "
+            +"and JSON_SEARCH(JSON_EXTRACT(r.state_json,'$.plan.steps[*].tool'),'one','write_result') is null "
+            +"and (JSON_LENGTH(JSON_EXTRACT(r.state_json,'$.completedSteps')) is null "
+            +"or JSON_LENGTH(coalesce(JSON_EXTRACT(r.state_json,'$.completedSteps[*].tool'),JSON_ARRAY()))=JSON_LENGTH(JSON_EXTRACT(r.state_json,'$.completedSteps'))) "
+            +"and JSON_SEARCH(JSON_EXTRACT(r.state_json,'$.completedSteps[*].tool'),'one','apply_actions') is null "
+            +"and JSON_SEARCH(JSON_EXTRACT(r.state_json,'$.completedSteps[*].tool'),'one','write_result') is null "
+            +"order by a.created_at desc,a.artifact_id limit 30",
+            user,workbook,book.getCurrentBranchId(),revision,revision);
+        ArrayNode items=arr();int inline=0;
+        for(Map<String,Object> candidate:candidates){
+            String storageKind=String.valueOf(candidate.get("storage_kind"));
+            String resultRef=String.valueOf(candidate.get("artifact_id"));
+            try{
+                // Qualification first (C4-A P2-1): read-only tool policy + metadata-only C1 state gate run
+                // before the storage branch, so inline is counted only for candidates that passed them.
+                requireReadOnlyTools(parse(String.valueOf(candidate.get("plan_tools"))),parse(String.valueOf(candidate.get("step_tools"))));
+                readOnlyArtifacts.assertReadableMetadata(resultRef,user);
+                if(!"chunked".equals(storageKind)){if("inline".equals(storageKind))inline++;continue;}
+                JsonNode skeleton=parse(String.valueOf(candidate.get("skeleton_json")));
+                require(skeleton.isObject()&&WriteManifest.sameIntegral(skeleton.path("artifactEnvelopeVersion"),2)&&skeleton.path("data").isObject(),"ARTIFACT_ENVELOPE_INVALID: 制品封装骨架无效");
+                JsonNode columns=skeleton.path("data").path("columns");
+                require(columns.isArray()&&columns.size()>0,"ARTIFACT_ENVELOPE_INVALID: 制品骨架缺少列名");
+                Object rowCount=candidate.get("row_count");
+                require(rowCount instanceof Number,"ARTIFACT_ENVELOPE_INVALID: 分块制品缺少行数");
+                ObjectNode selection=obj().put("sourceRunId",String.valueOf(candidate.get("run_id"))).put("resultRef",resultRef).put("sourceRevision",String.valueOf(candidate.get("source_revision")));
+                ObjectNode item=obj().put("goal",String.valueOf(candidate.get("run_goal"))).put("rowCount",((Number)rowCount).longValue()+1).put("columnCount",columns.size());
+                item.set("columns",columns.deepCopy());item.set("selection",selection);items.add(item);
+            }catch(IllegalArgumentException ineligible){/* Unqualified (unreadable, non-envelope or non-read-only) candidates are neither previewable nor counted. */}
+        }
+        ObjectNode out=obj(),excluded=obj().put("inline",inline).put("totalCandidates",candidates.size());
+        out.set("items",items);out.set("excluded",excluded);return out;
+    });}
+    /** Same read-only tool policy as SelectedResultSource: plan steps allow-listed, completed steps never written. */
+    private static void requireReadOnlyTools(JsonNode planTools,JsonNode stepTools){
+        require(planTools!=null&&planTools.isArray()&&planTools.size()>0,"SOURCE_FORBIDDEN: 来源任务缺少只读计划");
+        for(JsonNode tool:planTools)require(Arrays.asList("get_workbook_catalog","inspect_sheet","read_range","build_dataset","aggregate_table","derive_columns","join_tables","check_data_quality","verify_result").contains(tool.asText(null)),"SOURCE_FORBIDDEN: 来源任务包含写入或未知工具");
+        if(stepTools!=null)for(JsonNode tool:stepTools)require(tool.isTextual()&&!tool.asText().isEmpty()&&!AgentPlan.WRITES.contains(tool.asText()),"SOURCE_FORBIDDEN: 来源任务已有写入历史");
+    }
+    // C4-A read-only result list end
     private ObjectNode selectedManifest(ObjectNode r,ObjectNode req,JsonNode snapshot){
         require(resultWritesEnabled()&&"ordinary-ai".equals(r.path("entryPoint").asText()),"AI_CAPABILITY_BLOCKED: B9 普通入口未开放");require(!req.has("actions"),"RESULT_WRITE_INVALID: 结果选择不能混入 actions");
         if(req.has("resultSheetAuthorization")){

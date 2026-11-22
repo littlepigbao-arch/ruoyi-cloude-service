@@ -40,6 +40,86 @@ public class BatchWriteServiceMysqlTest extends TestCase {
         controller=new BatchWriteController(svc);
     }
     @Override protected void tearDown(){fixture.close();}
+
+    private ObjectNode multiSheetRequest() throws Exception {
+        ObjectNode book = (ObjectNode) parse(original);
+        ((ArrayNode) book.path("sheetOrder")).add("t");
+        ((ObjectNode) book.path("sheets")).set("t", obj().put("id","t").put("name","T").put("rowCount",1300).put("columnCount",4).set("cellData",obj()));
+        workbook = fixture.seed(book.toString());
+        A1TestFixture.inject(svc,"agentEnabled",true);
+        ObjectNode ws = fixture.runs.workspace(workbook,1);
+        ObjectNode request = obj().put("transportVersion",2).put("requestId",UUID.randomUUID().toString())
+            .put("workbookId",workbook).put("branchId",ws.path("branchId").asLong()).put("loadedRevision",ws.path("loadedRevision").asText())
+            .put("expectedDraftVersion",ws.path("draftVersion").asLong()).put("expectedBranchVersion",ws.path("branchVersion").asLong()).put("overwrite","confirmed");
+        request.set("sheets",arr().add(obj().put("sheetId","s").put("startRow",0).put("startColumn",0).set("values",arr().add(arr().add(1))))
+            .add(obj().put("sheetId","t").put("startRow",1).put("startColumn",0).set("values",arr().add(arr().add("乙").add(0.1).add(true)))));
+        return request;
+    }
+
+    public void testC5FrozenInputResumeAndCancel() throws Exception {
+        ObjectNode request = multiSheetRequest();
+        ObjectNode created = svc.registerPlan(request,1);
+        JsonNode plan = created.path("plan");
+        String planId = text(plan,"planId"), effect = text(created.path("creation"),"effectId");
+        assertEquals("ACTIVE",text(plan,"status"));
+        assertEquals("NOT_STARTED",text(plan.path("sheets").get(1),"status"));
+        assertFalse(plan.toString().contains("artifactId"));
+        assertFalse(fixture.runs.get(planId,1).has("batchPlan"));
+        ObjectNode resolve = obj().put("transportVersion",2).put("requestId",text(request,"requestId"))
+            .put("workbookId",workbook).put("branchId",request.path("branchId").asLong()).put("requestDigest",WriteManifest.digest(request));
+        assertTrue(svc.resolvePlanCreation(resolve,1).path("creationVerified").asBoolean());
+        try {
+            svc.resolvePlanCreation(resolve.deepCopy().put("requestDigest",WriteManifest.digest(obj())),1);
+            fail("changed digest accepted");
+        } catch (IllegalArgumentException expected) { assertTrue(expected.getMessage().contains("WRITE_IDEMPOTENCY_CONFLICT")); }
+        ObjectNode first = claim(effect,0,fenceOf(workbook));
+        ObjectNode saved = svc.receiptBatch(effect,0,1,receiptOf(first,true,readbackOf(first)));
+        JsonNode check = saved.path("checkpoint");
+        ObjectNode next = obj().put("transportVersion",2).put("expectedBranchVersion",request.path("expectedBranchVersion").asLong())
+            .put("expectedDraftVersion",check.path("savedDraftVersion").asLong()).put("loadedRevision",text(check,"contentHash"));
+        String nextEffect = text(svc.continuePlan(planId,1,next,1).path("creation"),"effectId");
+        assertEquals(nextEffect,text(svc.continuePlan(planId,1,next,1).path("creation"),"effectId"));
+        ObjectNode second = claim(nextEffect,0,fenceOf(workbook));
+        JsonNode cells = second.path("manifest").path("cells");
+        assertEquals("乙",cells.get(0).path("value").asText());
+        assertEquals(0.1,cells.get(1).path("value").asDouble(),0.0);
+        assertTrue(cells.get(2).path("value").asBoolean());
+        assertEquals("CANCELLING",text(svc.cancelPlan(planId,1,obj().put("transportVersion",2)),"status"));
+        assertEquals(1,leaseOwners(workbook));
+        try {
+            svc.receiptBatch(nextEffect,0,1,receiptOf(second,true,readbackOf(second)));
+            fail("receipt after cancellation accepted");
+        } catch (IllegalArgumentException expected) { assertTrue(expected.getMessage().contains("RESULT_UNKNOWN")); }
+        svc.reconcile(nextEffect,1,obj().put("transportVersion",2));
+        ObjectNode stopped = svc.getPlan(planId,1);
+        assertEquals("CANCELLED",text(stopped,"status"));
+        assertEquals(1,stopped.path("persistedCount").asInt());
+        assertEquals(0,leaseOwners(workbook));
+    }
+
+    public void testC5RegistrationRollsBackAfterWritingCheckpoint() throws Exception {
+        ObjectNode request = multiSheetRequest();
+        String[] tables = {"ai_agent_run","ai_agent_lease","ai_analysis_artifact","ai_analysis_artifact_chunk",
+            "ai_agent_write_batch","ai_agent_checkpoint","ai_agent_effect","ai_agent_event"};
+        Map<String,Long> before = new HashMap<>();
+        for (String table: tables) before.put(table,fixture.db.queryForObject("select count(*) from "+table,Long.class));
+        org.springframework.jdbc.core.JdbcTemplate injected = new org.springframework.jdbc.core.JdbcTemplate(fixture.db.getDataSource()) {
+            @Override public int update(String sql,Object... params) {
+                int changed = super.update(sql,params);
+                if (sql.startsWith("insert into ai_agent_checkpoint")) throw new IllegalStateException("rollback probe");
+                return changed;
+            }
+        };
+        BatchWriteService rollback = new BatchWriteService(new AgentStore(injected),fixture.guard,fixture.workbooks,fixture.versions,fixture.tx.getTransactionManager());
+        A1TestFixture.inject(rollback,"agentEnabled",true);
+        A1TestFixture.inject(rollback,"controlledEnabled",true);
+        A1TestFixture.inject(rollback,"enabled",true);
+        try {
+            rollback.registerPlan(request,1);
+            fail("forced exception not triggered");
+        } catch (IllegalStateException expected) { assertEquals("rollback probe",expected.getMessage()); }
+        for (String table: tables) assertEquals(table,before.get(table),fixture.db.queryForObject("select count(*) from "+table,Long.class));
+    }
     private ObjectNode batchedRequest(int rows,int width,String overwrite){
         ObjectNode ws=fixture.runs.workspace(workbook,1);
         ObjectNode req=obj().put("requestId",UUID.randomUUID().toString()).put("workbookId",workbook)
@@ -585,5 +665,105 @@ public class BatchWriteServiceMysqlTest extends TestCase {
         ObjectNode done=svc.receiptBatch(effectId,2,1,receiptOf(c2,true,readbackOf(c2)));
         assertEquals("恢复后续跑至完成","COMPLETED",done.path("status").asText());
         assertEquals(Long.valueOf(2L),draftVersion());
+    }
+    // ---------- 复审 P2 回归：计划/effect 入口存在性不泄露（失败先行，双账号） ----------
+
+    private interface Probe { void run(); }
+    /** 执行探测请求并返回真实异常消息；探测被放行即测试失败。 */
+    private String msgOf(Probe probe){try{probe.run();fail("探测请求被放行");}catch(IllegalArgumentException e){return e.getMessage();}throw new IllegalStateException("unreachable");}
+    /** 双账号前置：为指定 user 种入独立工作簿（A1TestFixture.seed 固定 user 1，不能复用）。 */
+    private long seedFor(long user,String snapshot){
+        fixture.db.update("insert into ai_workbook(name,content,content_hash,user_id,create_time) values(?,?,?,?,now())","a1-"+UUID.randomUUID(),snapshot,ContentHashUtils.sha256(snapshot),user);
+        long id=fixture.db.queryForObject("select max(workbook_id) from ai_workbook",Long.class);
+        fixture.db.update("insert into ai_workbook_branch(workbook_id,branch_name,owner_user_id,created_time,update_time) values(?,'main',?,now(3),now(3))",id,user);
+        long branchId=fixture.db.queryForObject("select branch_id from ai_workbook_branch where workbook_id=?",Long.class,id);
+        fixture.db.update("update ai_workbook set current_branch_id=? where workbook_id=?",branchId,id);
+        return id;
+    }
+    /** 指定 user 的计划登记请求（单 Sheet 单格，走真实 workspace 绑定）。 */
+    private ObjectNode planRequestFor(long user,long wb) throws Exception {
+        A1TestFixture.inject(svc,"agentEnabled",true);
+        ObjectNode ws=fixture.runs.workspace(wb,user);
+        ObjectNode request=obj().put("transportVersion",2).put("requestId",UUID.randomUUID().toString())
+            .put("workbookId",wb).put("branchId",ws.path("branchId").asLong()).put("loadedRevision",ws.path("loadedRevision").asText())
+            .put("expectedDraftVersion",ws.path("draftVersion").asLong()).put("expectedBranchVersion",ws.path("branchVersion").asLong()).put("overwrite","confirmed");
+        request.set("sheets",arr().add(obj().put("sheetId","s").put("startRow",0).put("startColumn",0).set("values",arr().add(arr().add(1)))));
+        return request;
+    }
+    /** 指定 user 的批次写入请求（沿用既有 batchedRequest 形状，工作簿/用户参数化）。 */
+    private ObjectNode batchedRequestFor(long user,long wb){
+        ObjectNode ws=fixture.runs.workspace(wb,user);
+        ObjectNode req=obj().put("requestId",UUID.randomUUID().toString()).put("workbookId",wb)
+            .put("branchId",ws.path("branchId").asLong()).put("loadedRevision",ws.path("loadedRevision").asText())
+            .put("expectedDraftVersion",ws.path("draftVersion").asLong()).put("expectedBranchVersion",ws.path("branchVersion").asLong())
+            .put("activeSheetId","s").put("overwrite","confirmed");
+        req.set("writeScopes",arr().add(obj().put("sheetId","s").put("range","A1:B1300")));
+        req.set("target",obj().put("sheetId","s").put("startRow",0).put("startColumn",0));
+        ArrayNode values=arr();for(int i=0;i<2;i++){ArrayNode row=arr();row.add("v"+i);values.add(row);}
+        req.set("values",values);return req;
+    }
+    /** 复审 P2（探针 PLAN_PROBE_*）：计划入口（读取/续派/取消）对“不存在 / 他人计划 / 非批次任务”三种情形必须返回逐字相同的消息与一致封套，不得泄露 planId 存在性；所有者正例不受影响。 */
+    public void testPlanLookupMessagesDoNotRevealExistence() throws Exception {
+        // 情形②：存在但属他人 - user 2 的 BATCH_WRITE 计划（含 batchPlan 锚点）
+        long wb2=seedFor(2,original);
+        ObjectNode created2=svc.registerPlan(planRequestFor(2,wb2),2);
+        String othersPlan=text(created2.path("plan"),"planId");
+        assertEquals("前置：他人计划锚点必须真实落库",1,fixture.db.queryForObject("select count(*) from ai_agent_run where run_id=? and state_json like '%\"batchPlan\"%'",Integer.class,othersPlan).intValue());
+        // 情形③：存在但非批次 kind 的 run（user 2 的普通任务）
+        String nonBatchRun=UUID.randomUUID().toString();
+        fixture.db.update("insert into ai_agent_run(run_id,user_id,workbook_id,branch_id,request_id,request_hash,status,state_json,row_version,updated_at,created_at) values(?,?,?,?,?,?,'EXECUTING',?,0,now(3),now(3))",
+            nonBatchRun,2L,wb2,fixture.db.queryForObject("select current_branch_id from ai_workbook where workbook_id=?",Long.class,wb2),"req-"+nonBatchRun,"hash","{\"kind\":\"ANALYSIS\",\"userId\":2}");
+        String missing=UUID.randomUUID().toString();
+        ObjectNode sheetReq=obj().put("transportVersion",2);
+        // 读取入口：三种情形消息逐字相等
+        String readMissing=msgOf(()->svc.getPlan(missing,1)), readOthers=msgOf(()->svc.getPlan(othersPlan,1)), readNonBatch=msgOf(()->svc.getPlan(nonBatchRun,1));
+        assertEquals("读取入口：不存在 vs 他人计划：消息不得可区分",readMissing,readOthers);
+        assertEquals("读取入口：他人计划 vs 非批次任务：消息不得可区分",readOthers,readNonBatch);
+        assertEquals("计划入口统一消息必须是 BATCH_PLAN_NOT_FOUND","BATCH_PLAN_NOT_FOUND",readMissing);
+        // 续派入口：同一 planId 三种情形消息逐字相等
+        assertEquals("续派入口：不存在 vs 他人计划：消息不得可区分",
+            msgOf(()->svc.continuePlan(missing,1,sheetReq,1)),msgOf(()->svc.continuePlan(othersPlan,1,sheetReq,1)));
+        assertEquals("续派入口消息必须与读取入口一致",readMissing,msgOf(()->svc.continuePlan(nonBatchRun,1,sheetReq,1)));
+        // 取消入口：同一 planId 消息逐字相等
+        assertEquals("取消入口：不存在 vs 他人计划：消息不得可区分",
+            msgOf(()->svc.cancelPlan(missing,1,obj().put("transportVersion",2))),msgOf(()->svc.cancelPlan(othersPlan,1,obj().put("transportVersion",2))));
+        assertEquals("取消入口消息必须与读取入口一致",readMissing,msgOf(()->svc.cancelPlan(nonBatchRun,1,obj().put("transportVersion",2))));
+        // 封套一致性：R.fail(409, msg) 下业务码、消息、响应数据全一致
+        com.ruoyi.common.core.domain.R<?> r1=controller.badRequest(new IllegalArgumentException(readMissing));
+        com.ruoyi.common.core.domain.R<?> r2=controller.badRequest(new IllegalArgumentException(readOthers));
+        assertEquals("双账号业务码一致",409,r1.getCode());
+        assertEquals(409,r2.getCode());
+        assertEquals("双账号消息一致",r1.getMsg(),r2.getMsg());
+        assertNull("双账号响应数据一致（均不带数据）",r1.getData());
+        assertNull(r2.getData());
+    }
+    /** 复审 P2 同类泄露（探针 EFFECT_PROBE_*）：effect 批次端点（账本视图/领取/回执/核实）对“不存在 / 他人账本”必须同消息同封套，不泄露 effectId 存在性。 */
+    public void testEffectEntryMessagesDoNotRevealExistence(){
+        // 他人账本：user 2 的 BATCH_WRITE 效果（真实落库）
+        long wb2=seedFor(2,original);
+        ObjectNode created2=svc.create(batchedRequestFor(2,wb2),2);
+        String othersEffect=text(created2,"effectId");
+        assertEquals("前置：他人批次账本必须真实落库",1,fixture.db.queryForObject("select count(*) from ai_agent_write_batch where effect_id=?",Integer.class,othersEffect).intValue());
+        String missingEffect=UUID.randomUUID().toString();
+        ObjectNode claimReq=obj().put("transportVersion",2).put("clientId","c2-test").put("fencingToken",0);
+        ObjectNode emptyReq=obj().put("transportVersion",2);
+        String claimMissing=msgOf(()->svc.claimBatch(missingEffect,0,1,claimReq)), claimOthers=msgOf(()->svc.claimBatch(othersEffect,0,1,claimReq));
+        assertEquals("领取：不存在 vs 他人账本：消息不得可区分",claimMissing,claimOthers);
+        assertEquals("effect 入口统一消息必须是 任务不存在或无权访问","任务不存在或无权访问",claimMissing);
+        assertEquals("回执：不存在 vs 他人账本：消息不得可区分",
+            msgOf(()->svc.receiptBatch(missingEffect,0,1,emptyReq)),msgOf(()->svc.receiptBatch(othersEffect,0,1,emptyReq)));
+        assertEquals("核实：不存在 vs 他人账本：消息不得可区分",
+            msgOf(()->svc.reconcile(missingEffect,1,emptyReq)),msgOf(()->svc.reconcile(othersEffect,1,emptyReq)));
+        assertEquals("账本视图：不存在 vs 他人账本：消息不得可区分",
+            msgOf(()->svc.view(missingEffect,1)),msgOf(()->svc.view(othersEffect,1)));
+        assertEquals("四个 effect 入口消息必须彼此一致",claimMissing,msgOf(()->svc.view(othersEffect,1)));
+        // 封套一致性：不存在与他人的业务码、消息、响应数据全一致
+        com.ruoyi.common.core.domain.R<?> r1=controller.badRequest(new IllegalArgumentException(claimMissing));
+        com.ruoyi.common.core.domain.R<?> r2=controller.badRequest(new IllegalArgumentException(claimOthers));
+        assertEquals("双账号业务码一致",409,r1.getCode());
+        assertEquals(409,r2.getCode());
+        assertEquals("双账号消息一致",r1.getMsg(),r2.getMsg());
+        assertNull("双账号响应数据一致（均不带数据）",r1.getData());
+        assertNull(r2.getData());
     }
 }

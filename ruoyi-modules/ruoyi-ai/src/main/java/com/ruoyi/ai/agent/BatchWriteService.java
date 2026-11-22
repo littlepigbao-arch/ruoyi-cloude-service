@@ -56,6 +56,7 @@ public class BatchWriteService {
     private final TransactionTemplate tx;
     @Value("${ai.agent.controlled-writes-enabled:false}") private boolean controlledEnabled;
     @Value("${ai.agent.c2-batch-enabled:false}") private boolean enabled;
+    @Value("${ai.agent.enabled:false}") private boolean agentEnabled;
     public BatchWriteService(AgentStore store, AgentWriteGuard guard, AiWorkbookMapper workbooks, WorkbookVersionMapper versions, PlatformTransactionManager manager) {
         this.store = store; this.guard = guard; this.workbooks = workbooks; this.versions = versions;
         this.effects = new StableEffectLedger(store.db); this.artifacts = new ArtifactService(store.db);
@@ -63,6 +64,363 @@ public class BatchWriteService {
     }
     public boolean enabled() { return controlledEnabled && enabled; }
     public static boolean ownsBatchedLifecycle(JsonNode r) { return "BATCH_WRITE".equals(r.path("kind").asText()); }
+    public static final String PLAN_INPUT_SCHEMA = "__c5_batch_plan_input";
+    private static final String CHILD_REQUEST_PREFIX = "c5-plan-child:";
+
+    private void requireCreationEnabled() {
+        require(agentEnabled && enabled(), "AI_CAPABILITY_BLOCKED: C5 批次写入未开放");
+    }
+
+    private static void only(ObjectNode request, String... fields) {
+        List<String> allowed = Arrays.asList(fields);
+        request.fieldNames().forEachRemaining(k -> require(allowed.contains(k), "BATCH_PLAN_INVALID: 未授权字段 " + k));
+    }
+
+    private static long id(JsonNode request, String key) {
+        JsonNode value = request.path(key);
+        require(value.isIntegralNumber() && value.canConvertToLong() && value.longValue() > 0, "BATCH_PLAN_INVALID: 无效标识 " + key);
+        return value.longValue();
+    }
+
+    private static String requestId(JsonNode request) {
+        String id = text(request, "requestId");
+        require(request.path("requestId").isTextual() && id.length() <= 80
+            && !id.regionMatches(true, 0, CHILD_REQUEST_PREFIX, 0, CHILD_REQUEST_PREFIX.length()),
+            "BATCH_PLAN_INVALID: 无效 requestId");
+        return id;
+    }
+
+    private List<String> findRequest(long user, String requestId) {
+        return store.db.queryForList("select run_id from ai_agent_run where user_id=? and request_id=?", String.class, user, requestId);
+    }
+
+    private ObjectNode created(ObjectNode r) {
+        ObjectNode out = obj();
+        out.set("progress", progressView(r));
+        ObjectNode identity = obj();
+        for (String field : Arrays.asList("runId", "effectId", "requestId", "kind", "workbookId", "branchId")) {
+            identity.set(field, r.path(field));
+        }
+        out.set("creation", identity);
+        return out;
+    }
+
+    public ObjectNode createFromHttp(ObjectNode req, long user) {
+        WriteManifest.requireTransport(req);
+        requireCreationEnabled();
+        requestId(req); id(req, "workbookId"); id(req, "branchId");
+        ObjectNode result = create(req, user);
+        ObjectNode run = store.get(text(result, "runId"));
+        require(run.path("userId").asLong() == user && !run.has("batchPlanId"), "WRITE_IDEMPOTENCY_CONFLICT");
+        return created(run);
+    }
+
+    /** A transport failure can be verified by the original immutable request, even after switches close. */
+    public ObjectNode resolveBatchCreation(ObjectNode query, long user) {
+        WriteManifest.requireTransport(query);
+        only(query, "transportVersion", "request");
+        require(query.path("request").isObject(), "WRITE_REQUEST_REQUIRED");
+        ObjectNode req = (ObjectNode) query.path("request");
+        WriteManifest.requireTransport(req);
+        long workbook = id(req, "workbookId"), branch = id(req, "branchId");
+        String request = requestId(req), digest = WriteManifest.digest(req);
+        return tx.execute(status -> {
+            guard.lock(workbook, user);
+            List<String> matches = findRequest(user, request);
+            if (matches.isEmpty()) return obj().put("creationVerified", false);
+            ObjectNode run = store.locked(matches.get(0));
+            require(ownsBatchedLifecycle(run) && !run.has("batchPlanId") && run.path("workbookId").asLong() == workbook
+                && run.path("branchId").asLong() == branch && digest.equals(text(run, "requestHash")),
+                "WRITE_IDEMPOTENCY_CONFLICT");
+            return created(run).put("creationVerified", true);
+        });
+    }
+
+    public ObjectNode resolvePlanCreation(ObjectNode query, long user) {
+        WriteManifest.requireTransport(query);
+        only(query, "transportVersion", "requestId", "workbookId", "branchId", "requestDigest");
+        long workbook = id(query, "workbookId"), branch = id(query, "branchId");
+        String request = requestId(query), digest = text(query, "requestDigest");
+        require(query.path("requestDigest").isTextual() && digest.matches("[0-9a-f]{64}"), "BATCH_PLAN_INVALID: 无效请求摘要");
+        return tx.execute(status -> {
+            guard.lock(workbook, user);
+            List<String> matches = findRequest(user, request);
+            if (matches.isEmpty()) return obj().put("creationVerified", false);
+            ObjectNode run = store.locked(matches.get(0));
+            require(ownsBatchedLifecycle(run) && run.has("batchPlan") && run.path("workbookId").asLong() == workbook
+                && run.path("branchId").asLong() == branch && digest.equals(text(run, "requestHash")), "WRITE_IDEMPOTENCY_CONFLICT");
+            return planCreated(run).put("creationVerified", true);
+        });
+    }
+
+    private static ObjectNode sheetRequest(ObjectNode binding, ObjectNode scope, ObjectNode target, ArrayNode values,
+                                           ArrayNode scopes, String overwrite, String request) {
+        ObjectNode out = obj().put("transportVersion", 2).put("requestId", request).put("entryPoint", "explicit")
+            .put("activeSheetId", text(scope, "sheetId")).put("overwrite", overwrite);
+        for (String key : Arrays.asList("workbookId", "branchId", "expectedDraftVersion", "expectedBranchVersion", "loadedRevision")) {
+            out.set(key, binding.path(key));
+        }
+        out.set("target", target);
+        out.set("values", values);
+        out.set("writeScopes", scopes);
+        return out;
+    }
+
+    public ObjectNode registerPlan(ObjectNode req, long user) {
+        WriteManifest.requireTransport(req);
+        requireCreationEnabled();
+        only(req, "transportVersion", "requestId", "workbookId", "branchId", "expectedDraftVersion",
+            "expectedBranchVersion", "loadedRevision", "overwrite", "sheets");
+        String request = requestId(req), requestHash = WriteManifest.digest(req);
+        long workbook = id(req, "workbookId"), branch = id(req, "branchId");
+        String overwrite = text(req, "overwrite");
+        require(Arrays.asList("empty-only", "confirmed").contains(overwrite), "WRITE_POLICY_INVALID");
+        JsonNode input = req.path("sheets");
+        require(input.isArray() && !input.isEmpty() && input.size() <= 30, "BATCH_PLAN_INVALID: 仅支持 1-30 张 Sheet");
+        return tx.execute(status -> {
+            guard.lock(workbook, user);
+            List<String> matches = findRequest(user, request);
+            if (!matches.isEmpty()) {
+                ObjectNode prior = store.locked(matches.get(0));
+                require(ownsBatchedLifecycle(prior) && prior.has("batchPlan") && prior.path("workbookId").asLong() == workbook
+                    && prior.path("branchId").asLong() == branch && requestHash.equals(text(prior, "requestHash")),
+                    "WRITE_IDEMPOTENCY_CONFLICT");
+                return planCreated(prior);
+            }
+            ObjectNode binding = req.deepCopy().put("userId", user);
+            binding.remove("sheets");
+            Map<String, Object> state = current(binding); sameVersion(binding, state);
+            JsonNode snapshot = parse(String.valueOf(state.get("content")));
+            String planId = UUID.randomUUID().toString();
+            ObjectNode plan = obj().put("version", 1).put("status", "ACTIVE").put("overwrite", overwrite);
+            for (String field : Arrays.asList("expectedDraftVersion", "expectedBranchVersion", "loadedRevision")) plan.set(field, req.path(field));
+            ArrayNode targets = arr(), scopes = arr();
+            Set<String> seen = new HashSet<>();
+            int totalBatches = 0;
+            long totalCells = 0;
+            for (JsonNode sheet : input) {
+                require(sheet.isObject(), "BATCH_PLAN_INVALID: Sheet 必须是对象");
+                only((ObjectNode) sheet, "sheetId", "startRow", "startColumn", "values");
+                String sheetId = text(sheet, "sheetId");
+                require(sheet.path("sheetId").isTextual() && seen.add(sheetId), "BATCH_PLAN_INVALID: Sheet 重复或无效");
+                JsonNode values = sheet.path("values");
+                int h = values.size(), w = h == 0 ? 0 : values.get(0).size();
+                require(values.isArray() && h > 0 && w > 0 && w <= BATCH_CELLS, "BATCH_PLAN_INVALID: 矩形无效");
+                for (JsonNode row : values) require(row.isArray() && row.size() == w, "BATCH_PLAN_INVALID: 行宽不一致");
+                int rowsPerBatch = BATCH_CELLS / w, batchCount = 1 + (h - 1) / rowsPerBatch;
+                totalCells += (long) h * w;
+                require(totalCells <= AgentTools.MAX_CELLS && batchCount <= MAX_BATCHES, "WRITE_BUDGET_EXCEEDED: 计划或 Sheet 超预算");
+                totalBatches += batchCount;
+                int sr = losslessIndex(sheet.path("startRow"), "startRow"), sc = losslessIndex(sheet.path("startColumn"), "startColumn");
+                require((long) sr + h <= 1000000L && (long) sc + w <= 16384L, "BATCH_PLAN_INVALID: 目标超出范围");
+                ObjectNode target = obj().put("sheetId", sheetId).put("startRow", sr).put("startColumn", sc);
+                ObjectNode scope = obj().put("sheetId", sheetId).put("range", cellName(sr, sc) + ":" + cellName(sr + h - 1, sc + w - 1));
+                scopes.add(scope);
+                targets.add(obj().put("rowCount", h).put("columnCount", w).put("totalBatches", batchCount)
+                    .set("target", target));
+            }
+            plan.put("totalCells", totalCells).put("totalBatches", totalBatches).put("budgetVersion", 1);
+            plan.set("targets", targets); plan.set("scopes", scopes); plan.set("runs", arr().add(planId));
+            // Pre-validate every Sheet before staging any values. Each Sheet has one disjoint target.
+            WriteManifest.checkScopes(scopes, snapshot);
+            for (int i = 0; i < targets.size(); i++) {
+                ObjectNode meta = (ObjectNode) targets.get(i);
+                JsonNode target = meta.path("target");
+                ArrayNode values = (ArrayNode) input.get(i).path("values");
+                int sr = target.path("startRow").intValue(), sc = target.path("startColumn").intValue();
+                int width = meta.path("columnCount").intValue(), rowsPerBatch = BATCH_CELLS / width;
+                for (int start = 0; start < values.size(); start += rowsPerBatch) {
+                    int end = Math.min(start + rowsPerBatch, values.size());
+                    ObjectNode action = obj().put("schemaVersion", "2.0").put("type", "setValues");
+                    action.set("target", obj().put("sheetId", text(target, "sheetId"))
+                        .put("range", cellName(sr + start, sc) + ":" + cellName(sr + end - 1, sc + width - 1)));
+                    ArrayNode window = arr(); for (int j = start; j < end; j++) window.add(values.get(j));
+                    action.set("values", window);
+                    WriteManifest.create(snapshot, arr().add(action), scopes, text(target, "sheetId"), overwrite, "confirmed".equals(overwrite));
+                }
+            }
+            for (int i = 0; i < targets.size(); i++) {
+                ArrayNode values = (ArrayNode) input.get(i).path("values");
+                // An input blob is not a workbook-revision-scoped analysis result. In particular it
+                // must not compete for the capped B9 candidate list on a no-change first Sheet.
+                String source = planInputSource(planId, i);
+                ObjectNode artifact = artifacts.writeArtifact(planId, user, workbook, branch, PLAN_INPUT_SCHEMA, source, values, null);
+                ((ObjectNode) targets.get(i)).put("artifactId", text(artifact, "id")).put("valuesDigest", WriteManifest.digest(values));
+            }
+            create(sheetRequest(req, (ObjectNode) scopes.get(0), (ObjectNode) targets.get(0).path("target"),
+                (ArrayNode) input.get(0).path("values"), scopes, overwrite, request), user, plan, requestHash, planId, 0);
+            return planCreated(store.locked(planId));
+        });
+    }
+
+    private ObjectNode planCreated(ObjectNode anchor) {
+        ObjectNode response = created(anchor);
+        response.set("plan", projectPlan(anchor));
+        return response;
+    }
+
+    private ObjectNode planState(ObjectNode anchor, String planId, long user) {
+        require(ownsBatchedLifecycle(anchor) && planId.equals(anchor.path("batchPlanId").asText())
+            && anchor.path("batchPlan").isObject() && anchor.path("userId").asLong() == user,
+            "BATCH_PLAN_NOT_FOUND");
+        return (ObjectNode) anchor.path("batchPlan");
+    }
+
+    private ObjectNode planRun(ObjectNode anchor, ObjectNode plan, int index) {
+        String planId = text(anchor, "runId");
+        String runId = plan.path("runs").get(index).asText();
+        ObjectNode child = index == 0 ? anchor : store.locked(runId);
+        require(ownsBatchedLifecycle(child) && planId.equals(text(child, "batchPlanId"))
+            && child.path("batchPlanSheetIndex").asInt(-1) == index && child.path("userId").equals(anchor.path("userId"))
+            && child.path("workbookId").equals(anchor.path("workbookId")) && child.path("branchId").equals(anchor.path("branchId")),
+            "BATCH_PLAN_INVALID: 子任务身份不符");
+        return child;
+    }
+
+    private ObjectNode projectPlan(ObjectNode anchor) {
+        String planId = text(anchor, "runId");
+        ObjectNode plan = planState(anchor, planId, anchor.path("userId").asLong());
+        JsonNode targets = plan.path("targets"), scopes = plan.path("scopes"), runs = plan.path("runs");
+        ObjectNode out = obj().put("planId", planId).put("workbookId", anchor.path("workbookId").asLong())
+            .put("branchId", anchor.path("branchId").asLong()).put("overwrite", text(plan, "overwrite"))
+            .put("totalBatches", plan.path("totalBatches").asInt());
+        ArrayNode items = arr();
+        int saved = 0;
+        String lifecycle = text(plan, "status");
+        for (int i = 0; i < targets.size(); i++) {
+            JsonNode t = targets.get(i);
+            ObjectNode found = obj().put("sheetIndex", i).put("sheetId", text(scopes.get(i), "sheetId"))
+                .put("range", text(scopes.get(i), "range")).put("rowCount", t.path("rowCount").asInt())
+                .put("columnCount", t.path("columnCount").asInt()).put("totalBatches", t.path("totalBatches").asInt())
+                .put("status", "NOT_STARTED").put("persistedCount", 0);
+            if (i < runs.size()) {
+                ObjectNode child = planRun(anchor, plan, i), progress = progressView(child);
+                int persisted = progress.path("persistedCount").asInt();
+                String childStatus = text(child, "status");
+                found.put("runId", text(child, "runId")).put("effectId", text(child, "effectId"))
+                    .put("status", childStatus).put("persistedCount", persisted);
+                saved += persisted;
+                if (i == runs.size() - 1) {
+                    if ("CANCELLING".equals(lifecycle) && "CANCELLED".equals(childStatus)) lifecycle = "CANCELLED";
+                    if ("ACTIVE".equals(lifecycle) && !"COMPLETED".equals(childStatus)
+                        && (!"EXECUTING".equals(childStatus) || System.currentTimeMillis() >= child.path("deadline").asLong())) {
+                        lifecycle = "VERIFY_REQUIRED";
+                    }
+                    if ("ACTIVE".equals(lifecycle) && i == targets.size() - 1 && childCompleted(progress)) lifecycle = "COMPLETED";
+                }
+            }
+            items.add(found);
+        }
+        out.put("persistedCount", saved).put("status", lifecycle);
+        out.set("sheets", items);
+        return out;
+    }
+
+    private static boolean childCompleted(JsonNode progress) {
+        return "COMPLETED".equals(progress.path("status").asText()) && "PERSISTED".equals(progress.path("effectStatus").asText())
+            && progress.path("totalBatches").asInt() > 0
+            && progress.path("persistedCount").asInt() == progress.path("totalBatches").asInt();
+    }
+
+    /**
+     * Review P2 (existence probing): the plan entry points (getPlan/continuePlan/cancelPlan all funnel
+     * through here) must not distinguish "no such plan" from "someone else's plan" - AgentStore.get's own
+     * missing-row message is therefore pre-empted by an explicit existence gate that fails with exactly
+     * the planState ownership message. AgentStore.get keeps its message unchanged for its other callers.
+     */
+    private ObjectNode lockPlan(String planId, long user) {
+        Integer n = store.db.queryForObject("select count(*) from ai_agent_run where run_id=?", Integer.class, planId);
+        require(n != null && n == 1, "BATCH_PLAN_NOT_FOUND");
+        ObjectNode preview = store.get(planId);
+        planState(preview, planId, user);
+        guard.lock(id(preview, "workbookId"), user);
+        ObjectNode anchor = store.locked(planId);
+        planState(anchor, planId, user);
+        return anchor;
+    }
+
+    public ObjectNode getPlan(String planId, long user) {
+        return tx.execute(status -> projectPlan(lockPlan(planId, user)));
+    }
+
+    private static String planInputSource(String planId, int index) {
+        return ContentHashUtils.sha256(PLAN_INPUT_SCHEMA + ":" + planId + ":" + index);
+    }
+
+    private ArrayNode readPlanValues(ObjectNode anchor, JsonNode target, int index) {
+        String artifact = text(target, "artifactId");
+        long user = id(anchor, "userId");
+        require(store.db.queryForObject("select count(*) from ai_analysis_artifact where artifact_id=? and run_id=? and user_id=? and workbook_id=? and branch_id=? and schema_name=? and source_revision=?",
+            Long.class, artifact, text(anchor, "runId"), user, id(anchor, "workbookId"), id(anchor, "branchId"), PLAN_INPUT_SCHEMA, planInputSource(text(anchor, "runId"), index)) == 1L,
+            "BATCH_PLAN_INVALID: 登记值归属不符");
+        ArrayNode values = arr();
+        Long cursor = null;
+        int rows = target.path("rowCount").asInt(), columns = target.path("columnCount").asInt();
+        do {
+            ObjectNode page = artifacts.readChunkPage(artifact, user, cursor);
+            JsonNode data = page.path("rows");
+            require(page.path("rowStart").asInt(-1) == values.size() && data.isArray() && !data.isEmpty()
+                && (long) data.size() + values.size() <= rows, "BATCH_PLAN_INVALID: 登记值行数不符");
+            for (JsonNode row : data) {
+                require(row.isArray() && row.size() == columns, "BATCH_PLAN_INVALID: 登记值列数不符");
+                values.add(row);
+            }
+            cursor = page.path("nextCursor").isNull() ? null : page.path("nextCursor").asLong(-1);
+        } while (cursor != null);
+        require(values.size() == rows && WriteManifest.digest(values).equals(text(target, "valuesDigest")), "BATCH_PLAN_INVALID: 登记值摘要不符");
+        return values;
+    }
+
+    public ObjectNode continuePlan(String planId, int index, ObjectNode req, long user) {
+        WriteManifest.requireTransport(req);
+        only(req, "transportVersion", "expectedDraftVersion", "expectedBranchVersion", "loadedRevision");
+        return tx.execute(status -> {
+            ObjectNode anchor = lockPlan(planId, user);
+            ObjectNode plan = planState(anchor, planId, user);
+            ArrayNode runs = (ArrayNode) plan.path("runs"), targets = (ArrayNode) plan.path("targets"), scopes = (ArrayNode) plan.path("scopes");
+            require(index > 0 && index < targets.size() && index <= runs.size(), "BATCH_PLAN_ORDER_INVALID");
+            ObjectNode previous = planRun(anchor, plan, index - 1);
+            JsonNode progress = progressView(previous), check = progress.path("checkpoint");
+            require(childCompleted(progress)
+                && WriteManifest.sameIntegral(req.path("expectedDraftVersion"), check.path("savedDraftVersion").asLong())
+                && WriteManifest.sameIntegral(req.path("expectedBranchVersion"), plan.path("expectedBranchVersion").asLong())
+                && text(req, "loadedRevision").equals(text(check, "contentHash")), "BATCH_PLAN_VERSION_CONFLICT");
+            if (index < runs.size()) return created(planRun(anchor, plan, index));
+            requireCreationEnabled();
+            require("ACTIVE".equals(text(plan, "status")), "BATCH_PLAN_STOPPED");
+            ObjectNode binding = req.deepCopy().put("workbookId", id(anchor, "workbookId")).put("branchId", id(anchor, "branchId")).put("userId", user);
+            sameVersion(binding, current(binding));
+            ObjectNode target = (ObjectNode) targets.get(index);
+            ObjectNode result = create(sheetRequest(binding, (ObjectNode) scopes.get(index), (ObjectNode) target.path("target"),
+                readPlanValues(anchor, target, index), scopes, text(plan, "overwrite"), CHILD_REQUEST_PREFIX + planId + ":" + index),
+                user, null, null, planId, index);
+            runs.add(text(result, "runId"));
+            store.save(anchor);
+            return created(planRun(anchor, plan, index));
+        });
+    }
+
+    public ObjectNode cancelPlan(String planId, long user, ObjectNode req) {
+        WriteManifest.requireTransport(req);
+        only(req, "transportVersion");
+        return tx.execute(status -> {
+            ObjectNode anchor = lockPlan(planId, user);
+            ObjectNode plan = planState(anchor, planId, user);
+            String lifecycle = text(projectPlan(anchor), "status");
+            if (Arrays.asList("COMPLETED", "CANCELLED", "CANCELLING").contains(lifecycle)) return projectPlan(anchor);
+            int index = plan.path("runs").size() - 1;
+            ObjectNode child = planRun(anchor, plan, index);
+            plan.put("status", "CANCELLING");
+            if (!Arrays.asList("COMPLETED", "FAILED", "CANCELLED").contains(text(child, "status"))) {
+                child.put("status", "CANCELLING").put("cancelRequested", true);
+                cancelRunLocked(child);
+                if (index != 0) store.save(child);
+            }
+            if (!"CANCELLING".equals(text(child, "status"))) plan.put("status", "CANCELLED");
+            store.save(anchor);
+            return projectPlan(anchor);
+        });
+    }
 
     private static String cellName(int row, int column) {
         StringBuilder sb = new StringBuilder(); int c = column; do { sb.insert(0, (char) ('A' + c % 26)); c = c / 26 - 1; } while (c >= 0);
@@ -118,20 +476,28 @@ public class BatchWriteService {
      * transaction. Returns the recorded plan; nothing is dispatched yet.
      */
     public ObjectNode create(ObjectNode req, long user) {
+        return create(req, user, null, null, null, -1);
+    }
+
+    private ObjectNode create(ObjectNode req, long user, ObjectNode planAnchor, String planRequestHash, String planId, int sheetIndex) {
         WriteManifest.checkTransport(req);
         require(enabled(), "AI_CAPABILITY_BLOCKED: C2 批次写入未开放");
         require(!req.has("snapshot"), "SNAPSHOT_WRITE_BLOCKED");
         require(!req.has("actions"), "BATCH_WRITE_INVALID: 批次写入按行分块，不接收既有动作组");
         String requestId = text(req, "requestId"); require(requestId.length() <= 80, "请求ID过长");
-        long workbook = req.path("workbookId").asLong(); String requestHash = WriteManifest.digest(req);
+        long workbook = req.path("workbookId").asLong(); String requestHash = planRequestHash == null ? WriteManifest.digest(req) : planRequestHash;
         return tx.execute(status -> {
             guard.lock(workbook, user);
             List<String> ids = store.db.queryForList("select run_id from ai_agent_run where user_id=? and request_id=?", String.class, user, requestId);
-            if (!ids.isEmpty()) { ObjectNode existing = store.locked(ids.get(0)); require(ownsBatchedLifecycle(existing) && requestHash.equals(existing.path("requestHash").asText()), "WRITE_IDEMPOTENCY_CONFLICT: 相同请求ID参数不同"); return progressView(existing); }
-            ObjectNode r = obj().put("runId", UUID.randomUUID().toString()).put("requestHash", requestHash).put("requestId", requestId).put("userId", user)
+            if (!ids.isEmpty()) { ObjectNode existing = store.locked(ids.get(0)); require(ownsBatchedLifecycle(existing) && !existing.has("batchPlanId") && requestHash.equals(existing.path("requestHash").asText()), "WRITE_IDEMPOTENCY_CONFLICT: 相同请求ID参数不同"); return progressView(existing); }
+            ObjectNode r = obj().put("runId", planAnchor != null ? planId : UUID.randomUUID().toString()).put("requestHash", requestHash).put("requestId", requestId).put("userId", user)
                 .put("workbookId", workbook).put("branchId", req.path("branchId").asLong()).put("version", 0).put("eventSeq", 0)
                 .put("kind", "BATCH_WRITE").put("transportVersion", 2).put("status", "EXECUTING").put("goal", "受控分批写入")
                 .put("persistenceStatus", "NOT_SAVED").put("deadline", System.currentTimeMillis() + 900000);
+            if (planId != null) {
+                r.put("batchPlanId", planId).put("batchPlanSheetIndex", sheetIndex);
+                if (planAnchor != null) r.set("batchPlan", planAnchor);
+            }
             String entry = req.path("entryPoint").asText("explicit"); require(Arrays.asList("explicit", "ordinary-ai").contains(entry), "WRITE_ENTRY_INVALID"); r.put("entryPoint", entry);
             r.set("constraints", arr()); r.set("outputs", obj()); r.set("completedSteps", arr());
             r.set("writeScopes", req.path("writeScopes").deepCopy()); r.put("activeSheetId", req.path("activeSheetId").asText());
@@ -152,8 +518,7 @@ public class BatchWriteService {
             require((long) startRow + values.size() - 1 <= Integer.MAX_VALUE && (long) startColumn + width - 1 <= Integer.MAX_VALUE,
                 "BATCH_WRITE_INVALID: 目标区域终点超出整数范围");
             // C1 chunk lane: the whole payload materializes first, so every batch cites a durable chunkRef.
-            ObjectNode artifactMeta = artifacts.writeArtifact(r.path("runId").asText(), user, workbook, r.path("branchId").asLong(), null, r.path("loadedRevision").asText(), (ArrayNode) values, null);
-            String artifactId = artifactMeta.path("id").asText();
+            String artifactId = text(artifacts.writeArtifact(r.path("runId").asText(), user, workbook, r.path("branchId").asLong(), null, r.path("loadedRevision").asText(), (ArrayNode) values, null), "id");
             int recorded = store.db.queryForObject("select row_count from ai_analysis_artifact where artifact_id=?", Integer.class, artifactId);
             require(recorded == values.size(), "BATCH_SOURCE_INVALID: 分块物化行数与请求不符，拒绝生成批次清单");
             // Server-side split: each batch is one legal setValues manifest within the B budget.
@@ -483,9 +848,15 @@ public class BatchWriteService {
         store.event(r, "CANCELLED", r.path("message").asText());
     }
 
+    /**
+     * Review P2 (existence probing): every effect entry point (view/claimBatch/receiptBatch/reconcile)
+     * resolves its run here, and the subsequent ownership require already answers "someone else's ledger"
+     * with 任务不存在或无权访问. The missing-ledger path must answer with the same message so the two
+     * cases stay indistinguishable; the runId itself is returned only to those same owned paths.
+     */
     private String runOf(String effectId) {
         List<String> rows = store.db.queryForList("select run_id from ai_agent_write_batch where effect_id=? limit 1", String.class, effectId);
-        require(!rows.isEmpty(), "BATCH_NOT_FOUND: 效果没有批次账本");
+        require(!rows.isEmpty(), "任务不存在或无权访问");
         return rows.get(0);
     }
     private Map<String, Object> batchRow(String effectId, int index) {
