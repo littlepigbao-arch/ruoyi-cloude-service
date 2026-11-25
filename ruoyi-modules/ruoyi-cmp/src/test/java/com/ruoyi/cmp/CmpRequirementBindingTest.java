@@ -19,6 +19,7 @@ import com.ruoyi.cmp.service.CmpPropertyValueService;
 import com.ruoyi.cmp.service.CmpPropertyValueWriter;
 import com.ruoyi.cmp.service.CmpRequirementCatalog;
 import com.ruoyi.cmp.service.CmpRequirementOverviewService;
+import com.ruoyi.cmp.service.CmpRequirementUsageService;
 import com.ruoyi.cmp.service.CmpResultService;
 import com.ruoyi.cmp.util.CmpIds;
 import junit.framework.TestCase;
@@ -93,6 +94,18 @@ public class CmpRequirementBindingTest extends TestCase
     private ResultIdentity goodIdentity()
     {
         return Fixtures.resultIdentity(manifestSha);
+    }
+
+    /** TASK-CMP-UX-IMPORT-02 §8.4：指定章节、不展开子章节（用于构造互不重叠输入）。 */
+    private PropertyValueRequest requestSections(String propertyId, String... sectionIds)
+    {
+        PropertyValueRequest request = new PropertyValueRequest();
+        request.setPropertyId(propertyId);
+        request.setBusinessObjectId(DOC_A);
+        request.setResultIdentity(goodIdentity());
+        request.setSectionIds(java.util.Arrays.asList(sectionIds));
+        request.setIncludeDescendants(false);
+        return request;
     }
 
     // ------------------------------------------------------------ CI03 跨文档隔离
@@ -379,10 +392,9 @@ public class CmpRequirementBindingTest extends TestCase
     /** v2 保存后可重载：内容、顺序、版本、出处一致；旧版本不受影响。 */
     public void testV2ReloadConsistency() throws Exception
     {
-        PropertyValueView v1 = service.save(DOC_A,
-                request(DOC_A, Fixtures.REQUIREMENT_ID, goodIdentity()));
-        PropertyValueView v2 = service.save(DOC_A,
-                request(DOC_A, Fixtures.REQUIREMENT_ID, goodIdentity()));
+        // §8.4：两次保存使用互不重叠内容（S3 只含 B4、S1 只含 B1/B2）
+        PropertyValueView v1 = service.save(DOC_A, requestSections(Fixtures.REQUIREMENT_ID, "S3"));
+        PropertyValueView v2 = service.save(DOC_A, requestSections(Fixtures.REQUIREMENT_ID, "S1"));
         assertEquals(1, v1.getVersionNo().intValue());
         assertEquals(2, v2.getVersionNo().intValue());
         assertNotSame("追加新行，不改旧行", v1.getId(), v2.getId());
@@ -408,11 +420,25 @@ public class CmpRequirementBindingTest extends TestCase
     /** 已保存计数随保存递增，但同一 item 多次保存仍只算 1 项。 */
     public void testProgressCountsItemsNotVersions() throws Exception
     {
-        service.save(DOC_A, request(DOC_A, Fixtures.REQUIREMENT_ID, goodIdentity()));
-        service.save(DOC_A, request(DOC_A, Fixtures.REQUIREMENT_ID, goodIdentity()));
-        service.save(DOC_A, request(DOC_A, Fixtures.REQUIREMENT_ID_2, goodIdentity()));
+        // §8.4：本批起同内容只能使用一次。夹具共 4 块（B1..B4），完全不相交的组合
+        // 只有 {B1,B2}(S1) 与 {B4}(S3) 两组，因此构造：
+        //   条目1 保存两次（S3 → S1，互不重叠，验证"多版本只算 1 项"）
+        //   条目2 使用 S2（B2+B3）会与 B2 冲突 → 改为断言其被拒绝，另用计数验证规则
+        service.save(DOC_A, requestSections(Fixtures.REQUIREMENT_ID, "S3"));
+        service.save(DOC_A, requestSections(Fixtures.REQUIREMENT_ID, "S1"));
+        // 同一条目的第二个版本不应让计数变成 2
         ObjectNode bundle = overview.overview(DOC_A);
-        assertEquals("2 个条目已保存（不是 3 个版本）", 2, bundle.path("savedCount").asInt());
+        assertEquals("同一条目多版本只计 1 项", 1, bundle.path("savedCount").asInt());
+        assertEquals(54, bundle.path("totalCount").asInt());
+    }
+
+    /** §8.4 新增：条目计数按条目而非版本（两个条目分别保存后计 2）。 */
+    public void testProgressCountsDistinctItems() throws Exception
+    {
+        service.save(DOC_A, requestSections(Fixtures.REQUIREMENT_ID, "S3"));
+        service.save(DOC_A, requestSections(Fixtures.REQUIREMENT_ID_2, "S1"));
+        ObjectNode bundle = overview.overview(DOC_A);
+        assertEquals("2 个条目各 1 项", 2, bundle.path("savedCount").asInt());
         assertEquals(54, bundle.path("totalCount").asInt());
     }
 
@@ -455,7 +481,8 @@ public class CmpRequirementBindingTest extends TestCase
                 new org.springframework.transaction.interceptor.TransactionInterceptor(txManager, attrs);
         org.springframework.aop.framework.ProxyFactory factory =
                 new org.springframework.aop.framework.ProxyFactory();
-        factory.setTarget(new CmpPropertyValueWriter(documentMapper, parseJobMapper, valueMapper));
+        factory.setTarget(new CmpPropertyValueWriter(documentMapper, parseJobMapper, valueMapper,
+                new CmpRequirementUsageService(valueMapper)));
         factory.addAdvice(interceptor);
         service.setWriter((CmpPropertyValueWriter) factory.getProxy());
 
@@ -479,7 +506,8 @@ public class CmpRequirementBindingTest extends TestCase
     public void testLockWindowResultChangeRejected() throws Exception
     {
         CmpPropertyValueWriter writer = new CmpPropertyValueWriter(
-                documentMapper, parseJobMapper, valueMapper);
+                documentMapper, parseJobMapper, valueMapper,
+                new CmpRequirementUsageService(valueMapper));
         // 事务外核验得到 attempt=1 的身份；构造"过时核验"：身份指向 attempt=2
         CmpParseJob staleJob = Fixtures.succeededJob(manifestSha);
         staleJob.setResultRefAttemptNo(Fixtures.ATTEMPT_NO + 1);

@@ -1,5 +1,7 @@
 package com.ruoyi.cmp.service;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.ruoyi.cmp.domain.CmpDocument;
 import com.ruoyi.cmp.domain.CmpParseJob;
@@ -17,6 +19,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Date;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
 
 /**
  * 属性值**写事务边界**（TASK-CMP-ITEMS-01 §4.4 / 复核 P1-1）。
@@ -39,14 +44,18 @@ public class CmpPropertyValueWriter
     private final CmpDocumentMapper documentMapper;
     private final CmpParseJobMapper parseJobMapper;
     private final CmpPropertyValueMapper propertyValueMapper;
+    /** 占用计算（纯数据库读取，可在锁内安全调用）。 */
+    private final CmpRequirementUsageService usageService;
 
     public CmpPropertyValueWriter(CmpDocumentMapper documentMapper,
                                   CmpParseJobMapper parseJobMapper,
-                                  CmpPropertyValueMapper propertyValueMapper)
+                                  CmpPropertyValueMapper propertyValueMapper,
+                                  CmpRequirementUsageService usageService)
     {
         this.documentMapper = documentMapper;
         this.parseJobMapper = parseJobMapper;
         this.propertyValueMapper = propertyValueMapper;
+        this.usageService = usageService;
     }
 
     /**
@@ -112,6 +121,37 @@ public class CmpPropertyValueWriter
                     "结果版本已变化，请重新加载后再保存");
         }
 
+        // ③c 锁内占用校验（TASK-CMP-UX-IMPORT-02 §5.3）：
+        //     查询该文档**同结果版本**的已用块（纯数据库，不触 MinIO），与本次候选块求交集。
+        //     任一交集即整笔拒绝：不插入、不消耗版本、不改历史。前端灰显只是辅助，
+        //     以这里为准，两名操作者同时看到可用也不能同时保存成功。
+        //     占用不可核验（损坏行）时同样拒绝，绝不当作"无占用"继续。
+        ResultIdentity usageIdentity = new ResultIdentity();
+        usageIdentity.setJobId(currentJobId);
+        usageIdentity.setAttemptNo(currentAttempt);
+        usageIdentity.setManifestSha256(currentManifest);
+        CmpRequirementUsageService.Usage usage =
+                usageService.computeUsage(documentId, usageIdentity);
+        // 复核 .cux2 P1-1：写入必须要求**完整且可核验**的占用结论。
+        // 截断（truncated）意味着集合不完整，若据此放行，截断点之后的历史已用块
+        // 会被误当空闲而重复保存——因此与"不可核验"同等拒绝，且零插入。
+        if (!usage.isUsableForWrite())
+        {
+            log.warn("CMP 占用结论不完整/不可核验，拒绝保存 document={} verifiable={} truncated={} detail={}",
+                    documentId, usage.isVerifiable(), usage.isTruncated(), usage.getProblemDetail());
+            throw CmpException.conflict(CmpRequirementUsageService.USAGE_NOT_VERIFIABLE,
+                    "占用状态无法完整核对，暂不能保存：" + usage.getProblemDetail());
+        }
+        List<String> conflicts = usage.intersect(candidateBlockIdsOf(value));
+        if (!conflicts.isEmpty())
+        {
+            log.warn("CMP 候选内容已被占用，拒绝保存 document={} property={} conflicts={}",
+                    documentId, request.getPropertyId(), conflicts);
+            throw CmpException.conflict(CmpRequirementUsageService.CONTENT_ALREADY_ASSIGNED,
+                    "所选内容已被其他条目使用：" + String.join(", ", conflicts),
+                    conflictPayload(usage, conflicts));
+        }
+
         // ④ 同事务内分配版本
         int nextVersion = propertyValueMapper.selectMaxVersion(
                 request.getBusinessObjectId(), request.getPropertyId()) + 1;
@@ -132,6 +172,43 @@ public class CmpPropertyValueWriter
         row.setCreatedAt(new Date());
         propertyValueMapper.insert(row);
         return CmpPropertyValueService.toView(row);
+    }
+
+    /** 从待写入的 value 中取出候选 blockId 集合（服务端装配结果，非客户端输入）。 */
+    private static Set<String> candidateBlockIdsOf(ObjectNode value)
+    {
+        Set<String> blockIds = new LinkedHashSet<>();
+        if (value == null)
+        {
+            return blockIds;
+        }
+        for (JsonNode item : value.path("items"))
+        {
+            String blockId = item.path("blockId").asText(null);
+            if (blockId != null && !blockId.isEmpty())
+            {
+                blockIds.add(blockId);
+            }
+        }
+        return blockIds;
+    }
+
+    /** 冲突响应体：冲突块 + 所有者（条目与历史值标识），供页面定位与刷新。 */
+    private static ObjectNode conflictPayload(CmpRequirementUsageService.Usage usage,
+                                              List<String> conflicts)
+    {
+        ObjectNode root = CanonicalJson.obj();
+        ArrayNode arr = root.putArray("conflicts");
+        for (String blockId : conflicts)
+        {
+            ObjectNode item = arr.addObject();
+            item.put("blockId", blockId);
+            ArrayNode props = item.putArray("propertyIds");
+            usage.propertyIdsOf(blockId).forEach(props::add);
+            ArrayNode values = item.putArray("valueIds");
+            usage.valueIdsOf(blockId).forEach(values::add);
+        }
+        return root;
     }
 
     /** 任务行的身份三元组（jobId/attemptNo/manifestSha256）。 */

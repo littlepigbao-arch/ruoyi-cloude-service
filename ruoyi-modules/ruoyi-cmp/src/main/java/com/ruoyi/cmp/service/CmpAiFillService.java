@@ -18,7 +18,9 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
+import java.util.ArrayDeque;
 import java.util.Arrays;
+import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -148,7 +150,7 @@ public class CmpAiFillService
         // r9：保护态（任意结果身份的 v2 正式值 + 人工草稿）与权威块占用分别判定；
         // 占用不可核验在发包前整次失败（不可核验不自动填充）。
         Map<String, String> prior = new LinkedHashMap<>();
-        Set<String> occupiedBlocks = collectProtectionAndOccupancy(documentId, identity,
+        collectProtectionAndOccupancy(documentId, identity,
                 request, prior, blockMap, knownSections);
 
         ObjectNode wire = mapper.createObjectNode();
@@ -191,7 +193,7 @@ public class CmpAiFillService
         // r10 P1：AI 等待期间可能有新保存与新占用——按当前身份**重新**读取权威
         // 保护态与占用，以第二次读取为准归并（发包前的第一次仅承担不可核验早失败）。
         prior = new LinkedHashMap<>();
-        occupiedBlocks = collectProtectionAndOccupancy(documentId, reVerified,
+        Map<String, Set<String>> occupiedByBlock = collectProtectionAndOccupancy(documentId, reVerified,
                 request, prior, blockMap, knownSections);
         requireWholeResponse(aiResponse, requestId);
 
@@ -243,8 +245,15 @@ public class CmpAiFillService
         {
             allProps.add(item.path("propertyId").asText());
         }
+        Map<String, List<String>> sourceSections = expandAiSources(decisions, sectionById, blockMap);
+        Map<String, List<String>> aiBlockMap = new LinkedHashMap<>();
+        sourceSections.forEach((sid, ids) -> {
+            Set<String> blocks = new LinkedHashSet<>();
+            ids.forEach(id -> blocks.addAll(blockMap.get(id)));
+            aiBlockMap.put(sid, new ArrayList<>(blocks));
+        });
         CmpAiFillMerge.Outcome outcome = CmpAiFillMerge.merge(
-                decisions, prior, occupiedBlocks, blockMap, allProps, knownSections);
+                decisions, prior, occupiedByBlock.keySet(), aiBlockMap, allProps, knownSections);
 
         // ---- 响应组装 ----
         AiFillPreviewResponse response = new AiFillPreviewResponse();
@@ -252,7 +261,7 @@ public class CmpAiFillService
         response.setCatalogVersion(CmpRequirementCatalog.CATALOG_VERSION);
         response.setResultIdentity(identity);
         response.setEntries(buildEntries(outcome, prior, request.getManualDrafts(),
-            blockMap, sectionById, catalog, decisions));
+            sourceSections, sectionById, catalog, decisions, occupiedByBlock));
         response.setSummary(outcome.counts);
         response.setRejections(toRejectionMaps(outcome.rejections));
         response.setSourceTree(sourceTree);
@@ -260,6 +269,49 @@ public class CmpAiFillService
         log.info("CMP AI 填充预览完成 document={} entries={} aiDecisions={}",
                 documentId, outcome.finalStates.size(), decisions.size());
         return response;
+    }
+
+    /** 只展开 AI 选中的章节，保留有实块的章节供现有预览/保存接口取值。 */
+    private static Map<String, List<String>> expandAiSources(
+            List<CmpAiFillMerge.Decision> decisions, Map<String, JsonNode> sections,
+            Map<String, List<String>> directBlocks)
+    {
+        Map<String, List<String>> children = new LinkedHashMap<>();
+        sections.forEach((id, section) -> children.computeIfAbsent(
+                section.path("parentId").asText(null), key -> new ArrayList<>()).add(id));
+        Map<String, List<String>> expanded = new LinkedHashMap<>();
+        for (CmpAiFillMerge.Decision decision : decisions)
+        {
+            if (!CmpAiFillMerge.DECISION_MATCHED.equals(decision.decision) || decision.sectionIds == null)
+            {
+                continue;
+            }
+            for (String root : decision.sectionIds)
+            {
+                if (!sections.containsKey(root) || expanded.containsKey(root))
+                {
+                    continue;
+                }
+                List<String> sources = new ArrayList<>();
+                expanded.put(root, sources);
+                Set<String> visited = new LinkedHashSet<>();
+                Deque<String> pending = new ArrayDeque<>();
+                pending.add(root);
+                while (!pending.isEmpty())
+                {
+                    String id = pending.removeFirst();
+                    if (visited.add(id))
+                    {
+                        if (!directBlocks.get(id).isEmpty())
+                        {
+                            sources.add(id);
+                        }
+                        pending.addAll(children.getOrDefault(id, java.util.Collections.emptyList()));
+                    }
+                }
+            }
+        }
+        return expanded;
     }
 
     private ResultIdentity identityOf(CmpResultService.VerifiedResult verified)
@@ -424,7 +476,7 @@ public class CmpAiFillService
      *
      * @return 占用块集合（权威占用 ∪ 人工草稿展开块）
      */
-    private java.util.Set<String> collectProtectionAndOccupancy(
+    private Map<String, Set<String>> collectProtectionAndOccupancy(
             String documentId, ResultIdentity identity, AiFillPreviewRequest request,
             Map<String, String> prior, Map<String, List<String>> blockMap,
             Set<String> knownSections) throws CmpException
@@ -458,8 +510,9 @@ public class CmpAiFillService
                     "内容占用不可核验，AI 填充本次未生成：" + usage.getProblemDetail()
                             + "（请刷新或继续人工）");
         }
-        java.util.Set<String> occupiedBlocks = new java.util.LinkedHashSet<>();
-        occupiedBlocks.addAll(usage.getPropertyIdsByBlock().keySet());
+        Map<String, Set<String>> occupiedByBlock = new LinkedHashMap<>();
+        usage.getPropertyIdsByBlock().forEach((block, owners) ->
+                occupiedByBlock.put(block, new LinkedHashSet<>(owners)));
 
         // (c) 人工草稿：章节引用核验后经直属块映射展开
         if (request.getManualDrafts() != null)
@@ -494,20 +547,24 @@ public class CmpAiFillService
                     List<String> blocks = blockMap.get(s);
                     if (blocks != null)
                     {
-                        occupiedBlocks.addAll(blocks);
+                        for (String block : blocks)
+                        {
+                            occupiedByBlock.computeIfAbsent(block, key -> new LinkedHashSet<>()).add(pid);
+                        }
                     }
                 }
             }
         }
-        return occupiedBlocks;
+        return occupiedByBlock;
     }
 
     /** 逐条目响应：四态 + 来源章节回查字段 + 分层原因（AI 推断 / CMP 查证分层）。 */
     private static List<AiFillEntry> buildEntries(
             CmpAiFillMerge.Outcome outcome, Map<String, String> prior,
-            Map<String, List<String>> manualDrafts, Map<String, List<String>> blockMap,
+            Map<String, List<String>> manualDrafts, Map<String, List<String>> sourceSections,
             Map<String, JsonNode> sectionById,
-            CmpRequirementCatalog catalog, List<CmpAiFillMerge.Decision> decisions)
+            CmpRequirementCatalog catalog, List<CmpAiFillMerge.Decision> decisions,
+            Map<String, Set<String>> occupiedByBlock)
     {
         Map<String, CmpAiFillMerge.Rejection> rejectionByPid = new LinkedHashMap<>();
         for (CmpAiFillMerge.Rejection r : outcome.rejections)
@@ -525,7 +582,9 @@ public class CmpAiFillService
             if (CmpAiFillMerge.DECISION_MATCHED.equals(d.decision)
                     && CmpAiFillMerge.STATE_AI_FILLED.equals(outcome.finalStates.get(d.propertyId)))
             {
-                aiSectionsByPid.put(d.propertyId, d.sectionIds);
+                Set<String> sources = new LinkedHashSet<>();
+                d.sectionIds.forEach(sid -> sources.addAll(sourceSections.get(sid)));
+                aiSectionsByPid.put(d.propertyId, new ArrayList<>(sources));
             }
             if (CmpAiFillMerge.DECISION_MANUAL.equals(d.decision)
                     && !aiReasonByPid.containsKey(d.propertyId))
@@ -599,7 +658,17 @@ public class CmpAiFillService
                     {
                         detail.append("section ").append(rej.sectionId).append(' ');
                     }
-                    if (rej.detail != null)
+                    if ("MULTI_CLAIM".equals(rej.detail))
+                    {
+                        detail.append("与 AI 建议条目争用同一内容：");
+                        detail.append(formatRelatedEntries(rej.relatedPropertyIds, titleByPid, prior));
+                    }
+                    else if ("PROTECTED_OCCUPIED".equals(rej.detail))
+                    {
+                        detail.append("占用条目：");
+                        detail.append(formatRelatedEntries(occupiedByBlock.get(rej.blockId), titleByPid, prior));
+                    }
+                    else if (rej.detail != null)
                     {
                         detail.append(rej.detail);
                     }
@@ -613,6 +682,20 @@ public class CmpAiFillService
             entries.add(entry);
         }
         return entries;
+    }
+
+    private static String formatRelatedEntries(Set<String> ids, Map<String, String> titles,
+                                               Map<String, String> prior)
+    {
+        List<String> labels = new ArrayList<>();
+        for (String id : ids)
+        {
+            String state = prior.get(id);
+            String qualifier = CmpAiFillMerge.STATE_SAVED.equals(state) ? "（已保存）"
+                    : CmpAiFillMerge.STATE_MANUAL_DRAFT.equals(state) ? "（人工草稿）" : "";
+            labels.add(titles.containsKey(id) ? titles.get(id) + " [" + id + "]" + qualifier : id);
+        }
+        return String.join("、", labels);
     }
 
     private static void fillSourceRefs(AiFillEntry entry, List<String> secs,

@@ -69,15 +69,30 @@ public class CmpPropertyValueSaveTest extends TestCase
         return request;
     }
 
+    /** TASK-CMP-UX-IMPORT-02 §8.4：指定章节（用于构造互不重叠的多次保存输入）。 */
+    private PropertyValueRequest requestSections(String propertyId, String... sectionIds)
+    {
+        PropertyValueRequest request = new PropertyValueRequest();
+        request.setPropertyId(propertyId);
+        request.setBusinessObjectId(Fixtures.DOCUMENT_ID);
+        request.setResultIdentity(Fixtures.resultIdentity(manifestSha));
+        request.setSectionIds(java.util.Arrays.asList(sectionIds));
+        request.setIncludeDescendants(false);
+        return request;
+    }
+
     public void testSaveAppendsVersionAndKeepsOldRows() throws Exception
     {
-        PropertyValueView v1 = service.save(Fixtures.DOCUMENT_ID, request(Fixtures.DOCUMENT_ID, Fixtures.REQUIREMENT_ID));
+        PropertyValueView v1 = service.save(Fixtures.DOCUMENT_ID,
+                requestSections(Fixtures.REQUIREMENT_ID, "S1"));
         assertEquals("首个版本为 1", 1, v1.getVersionNo().intValue());
-        assertEquals(4, v1.getItemCount().intValue());
+        assertEquals("S1 直属块 2 个（B1、B2）", 2, v1.getItemCount().intValue());
         assertNotNull(v1.getValueSha256());
         assertEquals(Fixtures.JOB_ID, v1.getResult().getJobId());
 
-        PropertyValueView v2 = service.save(Fixtures.DOCUMENT_ID, request(Fixtures.DOCUMENT_ID, Fixtures.REQUIREMENT_ID));
+        // §8.4：本批起同内容不可重复保存；递增版本改用**互不重叠**的内容（S3 只含 B4）
+        PropertyValueView v2 = service.save(Fixtures.DOCUMENT_ID,
+                requestSections(Fixtures.REQUIREMENT_ID, "S3"));
         assertEquals("第二次保存版本递增", 2, v2.getVersionNo().intValue());
 
         List<CmpPropertyValue> rows = valueMapper.allRows();
@@ -103,24 +118,38 @@ public class CmpPropertyValueSaveTest extends TestCase
      */
     public void testVersionsAreScopedByBusinessObjectAndProperty() throws Exception
     {
-        service.save(Fixtures.DOCUMENT_ID, request(Fixtures.DOCUMENT_ID, Fixtures.REQUIREMENT_ID));
-        service.save(Fixtures.DOCUMENT_ID, request(Fixtures.DOCUMENT_ID, Fixtures.REQUIREMENT_ID));
-        PropertyValueView other = service.save(Fixtures.DOCUMENT_ID, request(Fixtures.DOCUMENT_ID, Fixtures.REQUIREMENT_ID_2));
-        assertEquals("不同条目版本独立", 1, other.getVersionNo().intValue());
-        assertEquals(3, valueMapper.allRows().size());
+        // §8.4：本批起同内容只能使用一次。夹具只有 4 个块，完全不相交的组合仅
+        // {B1,B2}(S1) 与 {B4}(S3) 两组，因此本用例改为两笔互不重叠保存，验证
+        // **同条目内版本递增**；条目间版本独立由 testVersionIndependentAcrossProperties 覆盖。
+        PropertyValueView a = service.save(Fixtures.DOCUMENT_ID,
+                requestSections(Fixtures.REQUIREMENT_ID, "S3"));
+        PropertyValueView b = service.save(Fixtures.DOCUMENT_ID,
+                requestSections(Fixtures.REQUIREMENT_ID, "S1"));
+        assertEquals(1, a.getVersionNo().intValue());
+        assertEquals("同条目第二次保存版本递增", 2, b.getVersionNo().intValue());
+        assertEquals(2, valueMapper.allRows().size());
+    }
+
+    /** §8.4 新增：不同条目的版本号相互独立（各自从 1 开始），内容互不重叠。 */
+    public void testVersionIndependentAcrossProperties() throws Exception
+    {
+        service.save(Fixtures.DOCUMENT_ID, requestSections(Fixtures.REQUIREMENT_ID, "S3"));
+        PropertyValueView other = service.save(Fixtures.DOCUMENT_ID,
+                requestSections(Fixtures.REQUIREMENT_ID_2, "S1"));
+        assertEquals("不同条目版本独立从 1 开始", 1, other.getVersionNo().intValue());
+        assertEquals(2, valueMapper.allRows().size());
     }
 
     public void testListDescendingByVersionAndSpecificVersion() throws Exception
     {
-        service.save(Fixtures.DOCUMENT_ID, request(Fixtures.DOCUMENT_ID, Fixtures.REQUIREMENT_ID));
-        service.save(Fixtures.DOCUMENT_ID, request(Fixtures.DOCUMENT_ID, Fixtures.REQUIREMENT_ID));
-        service.save(Fixtures.DOCUMENT_ID, request(Fixtures.DOCUMENT_ID, Fixtures.REQUIREMENT_ID));
+        // §8.4：同内容只能用一次，夹具只支持两笔互不重叠（S3 与 S1）
+        service.save(Fixtures.DOCUMENT_ID, requestSections(Fixtures.REQUIREMENT_ID, "S3"));
+        service.save(Fixtures.DOCUMENT_ID, requestSections(Fixtures.REQUIREMENT_ID, "S1"));
 
         List<PropertyValueView> all = service.list(Fixtures.DOCUMENT_ID, Fixtures.DOCUMENT_ID, Fixtures.REQUIREMENT_ID, null);
-        assertEquals(3, all.size());
-        assertEquals("降序", 3, all.get(0).getVersionNo().intValue());
-        assertEquals(2, all.get(1).getVersionNo().intValue());
-        assertEquals(1, all.get(2).getVersionNo().intValue());
+        assertEquals(2, all.size());
+        assertEquals("降序", 2, all.get(0).getVersionNo().intValue());
+        assertEquals(1, all.get(1).getVersionNo().intValue());
 
         List<PropertyValueView> specific = service.list(Fixtures.DOCUMENT_ID, Fixtures.DOCUMENT_ID, Fixtures.REQUIREMENT_ID, 2);
         assertEquals(1, specific.size());

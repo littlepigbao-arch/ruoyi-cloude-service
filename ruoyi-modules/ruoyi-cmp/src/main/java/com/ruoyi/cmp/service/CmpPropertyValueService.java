@@ -71,6 +71,14 @@ public class CmpPropertyValueService
      * （复核 P1-1 的根因正是同类调用绕过代理）。
      */
     private CmpPropertyValueWriter writer;
+    /** 占用计算服务（Spring 注入；无 Spring 时由 writerOrLocal 兜底新建）。 */
+    private CmpRequirementUsageService usageService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setUsageService(CmpRequirementUsageService usageService)
+    {
+        this.usageService = usageService;
+    }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setWriter(CmpPropertyValueWriter writer)
@@ -83,7 +91,9 @@ public class CmpPropertyValueService
     {
         return writer != null ? writer
                 : new CmpPropertyValueWriter(documentMapper, parseJobMapper,
-                        propertyValueMapper);
+                        propertyValueMapper,
+                        usageService != null ? usageService
+                                : new CmpRequirementUsageService(propertyValueMapper));
     }
 
     public CmpPropertyValueService(CmpDocumentMapper documentMapper, CmpParseJobMapper parseJobMapper,

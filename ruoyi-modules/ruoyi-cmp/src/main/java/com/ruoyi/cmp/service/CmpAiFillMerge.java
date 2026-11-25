@@ -83,15 +83,23 @@ public final class CmpAiFillMerge
         public final String blockId;
         public final String sectionId;
         public final String detail;
+        public final Set<String> relatedPropertyIds;
 
         public Rejection(String propertyId, String reason,
                          String blockId, String sectionId, String detail)
+        {
+            this(propertyId, reason, blockId, sectionId, detail, java.util.Collections.emptySet());
+        }
+
+        private Rejection(String propertyId, String reason, String blockId, String sectionId,
+                          String detail, Set<String> relatedPropertyIds)
         {
             this.propertyId = propertyId;
             this.reason = reason;
             this.blockId = blockId;
             this.sectionId = sectionId;
             this.detail = detail;
+            this.relatedPropertyIds = relatedPropertyIds;
         }
     }
 
@@ -302,20 +310,25 @@ public final class CmpAiFillMerge
             }
             // MATCHED 且预检全部通过：按直属块查证跨条目竞争
             String sharedBlock = null;
+            Set<String> competingProperties = new LinkedHashSet<>();
             for (String b : candidateBlocks(d, blockMap))
             {
                 List<String> claimants = claimByBlock.get(b);
                 if (claimants != null && claimants.size() >= 2)
                 {
-                    sharedBlock = b;
-                    break;
+                    if (sharedBlock == null)
+                    {
+                        sharedBlock = b;
+                    }
+                    competingProperties.addAll(claimants);
                 }
             }
             if (sharedBlock != null)
             {
                 finalStates.put(pid, STATE_MANUAL_REQUIRED);
+                competingProperties.remove(pid);
                 rejections.add(new Rejection(pid, "CONTENT_CONFLICT",
-                        sharedBlock, null, "MULTI_CLAIM"));
+                        sharedBlock, null, "MULTI_CLAIM", competingProperties));
                 continue;
             }
             finalStates.put(pid, STATE_AI_FILLED);
