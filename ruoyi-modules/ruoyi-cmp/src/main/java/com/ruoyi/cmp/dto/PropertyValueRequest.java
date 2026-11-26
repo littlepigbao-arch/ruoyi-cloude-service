@@ -11,6 +11,13 @@ public class PropertyValueRequest
 {
     /** 属性定义 ID（必填） */
     private String propertyId;
+    private boolean sharedReferences;
+    private Integer expectedVersion;
+
+    public boolean isSharedReferences() { return sharedReferences; }
+    public void setSharedReferences(boolean sharedReferences) { this.sharedReferences = sharedReferences; }
+    public Integer getExpectedVersion() { return expectedVersion; }
+    public void setExpectedVersion(Integer expectedVersion) { this.expectedVersion = expectedVersion; }
 
     /** 外部业务对象 ID（必填） */
     private String businessObjectId;

@@ -36,6 +36,10 @@ public class CmpRequirementCatalog
 
     public static final String RESOURCE = "cmp/requirement-items-v1.json";
     public static final String CATALOG_VERSION = "cmp-requirements-v1";
+    /** V1.1：写入目标收敛为 9 个 A. 顶层大类，协议版本随之升级。 */
+    public static final String FILL_CONTRACT_VERSION = "cmp-fill-workspace-v2";
+    /** 小类目标被拒绝写入（HTTP 422）；两个入口共用同一码。 */
+    public static final String FILL_TARGET_NOT_GROUP = "FILL_TARGET_NOT_GROUP";
     /** 任务书固定的 9 类条目数（按原表顺序）。 */
     private static final int[] EXPECTED_GROUP_COUNTS = {4, 1, 3, 15, 18, 4, 3, 0, 6};
     private static final int EXPECTED_ITEMS = 54;
@@ -219,7 +223,12 @@ public class CmpRequirementCatalog
         return items;
     }
 
-    /** 目录内条目；未知 ID 返回 null（由调用方映射 422）。 */
+    /**
+     * 目录内**叶子条目**；未知 ID（含大类 {@code CMP-Gxx}）返回 null。
+     *
+     * <p>FW03：大类目标是新能力，但**不能**混进本方法——旧 B2/preview 的合法性校验与
+     * 快照语义都以"54 个正式条目"为前提。大类请用 {@link #findTarget(String)}。</p>
+     */
     public JsonNode find(String propertyId)
     {
         return propertyId == null ? null : byPropertyId.get(propertyId);
@@ -228,6 +237,178 @@ public class CmpRequirementCatalog
     public boolean contains(String propertyId)
     {
         return find(propertyId) != null;
+    }
+
+    // ------------------------------------------------------------ 填充目标（FW03）
+
+    /** 目标类型：大类（正式目录分组）。 */
+    public static final String TARGET_KIND_GROUP = "GROUP";
+    /** 目标类型：叶子（正式条目）。 */
+    public static final String TARGET_KIND_ITEM = "ITEM";
+
+    /**
+     * 可写填充目标（V1.1 §3.1）：**仅 9 个 A. 顶层大类**。
+     *
+     * <p>小类（{@code CMP-REQ-*}）只用于归类说明与历史回查，不是写入目标；
+     * 写入前应先经 {@link #requireWritableFillTarget(String)} 得到明确业务错误。</p>
+     */
+    public JsonNode fillTarget(String propertyId)
+    {
+        return groupTarget(propertyId);
+    }
+
+    public boolean isWritableFillTarget(String propertyId)
+    {
+        return groupTarget(propertyId) != null;
+    }
+
+    /**
+     * 写入目标校验（工作台与旧逐条入口**同一执行点**）。
+     *
+     * @return 大类目标节点（已带 {@code targetKind=GROUP}）
+     * @throws CmpException 小类 → {@code FILL_TARGET_NOT_GROUP}（422）；
+     *                      未知 → {@code REQUIREMENT_UNKNOWN}（422）
+     */
+    public JsonNode requireWritableFillTarget(String propertyId) throws CmpException
+    {
+        JsonNode group = groupTarget(propertyId);
+        if (group != null)
+        {
+            return findTarget(propertyId);
+        }
+        if (find(propertyId) != null)
+        {
+            throw CmpException.unprocessable(FILL_TARGET_NOT_GROUP,
+                    "小类 " + propertyId + " 只用于归类说明与历史回查，不能作为写入目标；请写入其所属大类");
+        }
+        throw CmpException.unprocessable("REQUIREMENT_UNKNOWN", "目录中不存在该目标: " + propertyId);
+    }
+
+    /** 按目标 ID 查大类分组；不是大类返回 null。 */
+    public JsonNode groupTarget(String propertyId)
+    {
+        if (propertyId == null)
+        {
+            return null;
+        }
+        for (JsonNode group : groups)
+        {
+            if (propertyId.equals(group.path("groupId").asText()))
+            {
+                return group;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 解析填充目标：叶子优先（{@code CMP-REQ-*}），其次大类（{@code CMP-G*}）；未知返回 null。
+     *
+     * <p>两者前缀空间不相交，因此结果唯一。返回节点统一带 {@code propertyId} 与
+     * {@code targetKind}（叶子为 ITEM，大类为 GROUP），供上层直接使用，**不需要**
+     * 再自行判断类型。</p>
+     */
+    public JsonNode findTarget(String propertyId)
+    {
+        if (propertyId == null || propertyId.trim().isEmpty())
+        {
+            return null;
+        }
+        JsonNode leaf = byPropertyId.get(propertyId);
+        if (leaf != null)
+        {
+            ObjectNode item = leaf.deepCopy();
+            item.put("targetKind", TARGET_KIND_ITEM);
+            return item;
+        }
+        JsonNode group = groupTarget(propertyId);
+        if (group != null)
+        {
+            ObjectNode target = group.deepCopy();
+            target.put("propertyId", propertyId);
+            target.put("targetKind", TARGET_KIND_GROUP);
+            // 大类本身不携带星号语义：星号只属于原表 54 个条目
+            target.put("sourceMarked", false);
+            return target;
+        }
+        return null;
+    }
+
+    public boolean containsTarget(String propertyId)
+    {
+        return findTarget(propertyId) != null;
+    }
+
+    /**
+     * 全部可写填充目标（V1.1）：**仅 9 个顶层大类**，按目录顺序。
+     *
+     * <p>54 个小类不再是目标；它们通过 {@link #items()} 作为大类的归类说明与历史回查入口
+     * 返回，且不出现在 {@code fillTargets}。</p>
+     */
+    public List<JsonNode> fillTargets()
+    {
+        List<JsonNode> targets = new ArrayList<>();
+        for (JsonNode group : groups)
+        {
+            targets.add(findTarget(group.path("groupId").asText()));
+        }
+        return targets;
+    }
+
+    /**
+     * 目录全部节点（9 大类 + 54 小类），**只读**用途：目录说明、历史回查、formalTree 展示。
+     * 不得作为写入目标集合使用。
+     */
+    public List<JsonNode> allTargets()
+    {
+        List<JsonNode> targets = new ArrayList<>();
+        for (JsonNode group : groups)
+        {
+            targets.add(findTarget(group.path("groupId").asText()));
+        }
+        for (JsonNode item : items)
+        {
+            targets.add(findTarget(item.path("propertyId").asText()));
+        }
+        return targets;
+    }
+
+    /** 全部可写目标 ID（9 个），供契约与前端做写入白名单。 */
+    public List<String> writableTargetIds()
+    {
+        List<String> ids = new ArrayList<>();
+        for (JsonNode group : groups)
+        {
+            ids.add(group.path("groupId").asText());
+        }
+        return ids;
+    }
+
+    /**
+     * 填充目标快照（写入 v3 的 {@code requirement} 字段）——**服务端生成，不信任前端**。
+     *
+     * <p>与 {@link #requirementSnapshot(String)} 的区别：本方法接受大类目标，并按目标类型
+     * 填不同字段；叶子快照保持 v2 形状并追加 {@code targetKind}。未知目标返回 null。</p>
+     */
+    public ObjectNode fillTargetSnapshot(String propertyId)
+    {
+        JsonNode target = findTarget(propertyId);
+        if (target == null)
+        {
+            return null;
+        }
+        ObjectNode out = CanonicalJson.obj();
+        out.put("catalogVersion", version());
+        out.put("propertyId", target.path("propertyId").asText());
+        out.put("targetKind", target.path("targetKind").asText());
+        out.put("groupId", target.path("groupId").asText());
+        out.put("labelZh", target.path("labelZh").asText());
+        out.put("labelEn", target.path("labelEn").asText());
+        out.put("sourceCode", target.path("sourceCode").asText(""));
+        out.put("sourceMarked", target.path("sourceMarked").asBoolean(false));
+        out.put("sourceSha256", sourceSha256);
+        out.put("itemCount", target.path("itemCount").asInt(0));
+        return out;
     }
 
     /**
@@ -249,6 +430,10 @@ public class CmpRequirementCatalog
         out.put("sourceMarkedCount", markedCount());
         out.set("groups", root.path("groups").deepCopy());
         out.set("items", root.path("items").deepCopy());
+        // V1.1：fillTargets 只含 9 个 A. 大类；54 小类仅出现在 items（归类说明/历史回查）
+        out.set("fillTargets", CanonicalJson.mapper().valueToTree(fillTargets()));
+        out.put("fillContractVersion", FILL_CONTRACT_VERSION);
+        out.put("writableTargetCount", groups.size());
         return out;
     }
 

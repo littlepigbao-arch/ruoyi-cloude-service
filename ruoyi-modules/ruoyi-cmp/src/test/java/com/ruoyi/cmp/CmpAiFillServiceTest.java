@@ -117,6 +117,8 @@ public class CmpAiFillServiceTest extends TestCase
     {
         AiFillPreviewRequest request = new AiFillPreviewRequest();
         request.setCatalogVersion("cmp-requirements-v1");
+        // V1.1：AI 只有工作台模式（候选目标 = 9 个大类）
+        request.setSourceCoverage(true);
         return request;
     }
 
@@ -128,25 +130,25 @@ public class CmpAiFillServiceTest extends TestCase
         ArrayNode decisions = root.putArray("decisions");
         // 0001 → S1：合法草稿，展开后包含 S2、S3。
         ObjectNode d1 = decisions.addObject();
-        d1.put("propertyId", "CMP-REQ-0001");
+        d1.put("propertyId", "CMP-G01");
         d1.put("decision", "MATCHED");
         d1.putArray("sectionIds").add("S1");
         d1.put("reasonCode", "CLEAR_TITLE_MATCH");
         // 0046 → 空来源（r5：MALFORMED_COMBINATION 转人工）
         ObjectNode d2 = decisions.addObject();
-        d2.put("propertyId", "CMP-REQ-0046");
+        d2.put("propertyId", "CMP-G07");
         d2.put("decision", "MATCHED");
         d2.putArray("sectionIds");
         d2.put("reasonCode", "CLEAR_TITLE_MATCH");
         // 0049 → 矛盾原因（r5：转人工）
         ObjectNode d3 = decisions.addObject();
-        d3.put("propertyId", "CMP-REQ-0049");
+        d3.put("propertyId", "CMP-G09");
         d3.put("decision", "MATCHED");
         d3.putArray("sectionIds").add("S3");
         d3.put("reasonCode", "AMBIGUOUS_TITLE");
         // 0054 → MANUAL_REQUIRED 无来源（合法转人工）
         ObjectNode d4 = decisions.addObject();
-        d4.put("propertyId", "CMP-REQ-0054");
+        d4.put("propertyId", "CMP-G08");
         d4.put("decision", "MANUAL_REQUIRED");
         d4.putArray("sectionIds");
         d4.put("reasonCode", "NO_TITLE_MATCH");
@@ -159,7 +161,10 @@ public class CmpAiFillServiceTest extends TestCase
         aiClient.response = okResponse("af-x");
         service.preview(Fixtures.DOCUMENT_ID, request());
         ObjectNode wire = aiClient.lastRequest;
-        assertEquals("wire 顶层只允许 schemaVersion/requestId/sourceTree/formalTree", 4,  wire.size());
+        assertEquals("wire 顶层只允许 schemaVersion/requestId/sourceTree/formalTree/matchingPolicy",
+                5,  wire.size());
+        assertTrue("V1.1 必须下发只按大类配对的 matchingPolicy",
+                wire.path("matchingPolicy").asText().contains("9 个 A. 大类"));
         assertEquals(1, wire.path("schemaVersion").asInt());
         JsonNode sourceTree = wire.path("sourceTree");
         assertTrue("夹具源树 1 个根（S1）", sourceTree.isArray() && sourceTree.size() == 1);
@@ -174,12 +179,13 @@ public class CmpAiFillServiceTest extends TestCase
             assertTrue("分组只发白名单字段", !g.has("labelEn") && !g.has("sourceMarked"));
             for (JsonNode leaf : g.path("children"))
             {
-                assertEquals("叶节点只允许 propertyId/title", 2,  leaf.size());
+                assertEquals("叶节点只允许 title/classificationOnly", 2,  leaf.size());
+                assertTrue("V1.1 小类不得作为候选目标（不带 propertyId）", !leaf.has("propertyId"));
                 assertTrue("叶节点不带 number", !leaf.has("number"));
                 leaves++;
             }
         }
-        assertEquals("叶节点合计 54 项", 54,  leaves);
+        assertEquals("小类说明合计 54 项", 54,  leaves);
     }
 
     /** 合法响应：MATCHED 生成草稿；畸形组合转人工；保护态与回查字段正确。 */
@@ -191,38 +197,38 @@ public class CmpAiFillServiceTest extends TestCase
         // 桩回显服务端 requestId：响应 requestId 必须等于发送给 AI 的 requestId
         assertEquals(aiClient.lastRequest.path("requestId").asText(), response.getRequestId());
         assertTrue(!response.getRequestId().isEmpty());
-        assertEquals("响应覆盖全部 54 个正式条目", 54,  response.getEntries().size());
+        assertEquals("V1.1 响应只覆盖 9 个可写大类", 9,  response.getEntries().size());
         Map<String, AiFillEntry> byPid = new LinkedHashMap<>();
         for (AiFillEntry e : response.getEntries())
         {
             byPid.put(e.getPropertyId(), e);
         }
         // 合法 MATCHED：草稿 + 来源回查（S1：number=1、headingPage 可回查）
-        AiFillEntry filled = byPid.get("CMP-REQ-0001");
+        AiFillEntry filled = byPid.get("CMP-G01");
         assertEquals(CmpAiFillMerge.STATE_AI_FILLED, filled.getState());
         assertEquals(Arrays.asList("S1", "S2", "S3"), filled.getSectionIds());
         assertEquals("CLEAR_TITLE_MATCH", filled.getReasonCode());
         assertEquals("AI_INFERENCE", filled.getReasonLayer());
         assertTrue("来源物理页可回查", filled.getSectionPages().get(0) != null);
         // 空来源：MALFORMED_COMBINATION 转人工（CMP 查证层）
-        assertEquals(CmpAiFillMerge.STATE_MANUAL_REQUIRED, byPid.get("CMP-REQ-0046").getState());
-        assertEquals("MALFORMED_COMBINATION", byPid.get("CMP-REQ-0046").getReasonCode());
-        assertEquals("CMP_VERIFIED", byPid.get("CMP-REQ-0046").getReasonLayer());
+        assertEquals(CmpAiFillMerge.STATE_MANUAL_REQUIRED, byPid.get("CMP-G07").getState());
+        assertEquals("MALFORMED_COMBINATION", byPid.get("CMP-G07").getReasonCode());
+        assertEquals("CMP_VERIFIED", byPid.get("CMP-G07").getReasonLayer());
         // 矛盾原因：转人工
-        assertEquals("MALFORMED_COMBINATION", byPid.get("CMP-REQ-0049").getReasonCode());
+        assertEquals("MALFORMED_COMBINATION", byPid.get("CMP-G09").getReasonCode());
         // MANUAL_REQUIRED 无来源：AI 层转人工
-        assertEquals("NO_TITLE_MATCH", byPid.get("CMP-REQ-0054").getReasonCode());
-        assertEquals("AI_INFERENCE", byPid.get("CMP-REQ-0054").getReasonLayer());
+        assertEquals("NO_TITLE_MATCH", byPid.get("CMP-G08").getReasonCode());
+        assertEquals("AI_INFERENCE", byPid.get("CMP-G08").getReasonLayer());
         // 未返回条目：NO_AI_DECISION → 待人工
-        assertEquals("NO_AI_DECISION", byPid.get("CMP-REQ-0002").getReasonCode());
-        assertEquals(CmpAiFillMerge.STATE_MANUAL_REQUIRED, byPid.get("CMP-REQ-0002").getState());
-        // 四态合计恒等 54
+        assertEquals("NO_AI_DECISION", byPid.get("CMP-G02").getReasonCode());
+        assertEquals(CmpAiFillMerge.STATE_MANUAL_REQUIRED, byPid.get("CMP-G02").getState());
+        // 四态合计恒等 9（V1.1：只有大类是候选目标）
         int total = 0;
         for (String st : CmpAiFillMerge.ALL_STATES)
         {
             total += response.getSummary().get(st);
         }
-        assertEquals(54, total);
+        assertEquals(9, total);
     }
 
     /** 已有保存（v2 且同结果身份）保护：AI 决定不覆盖；其占用块拦截候选。 */
@@ -230,7 +236,7 @@ public class CmpAiFillServiceTest extends TestCase
     {
         // 0054 已有保存，占用 S3（块 B4）
         CmpPropertyValue row = new CmpPropertyValue();
-        row.setPropertyId("CMP-REQ-0054");
+        row.setPropertyId("CMP-G08");
         row.setDocumentId(Fixtures.DOCUMENT_ID);
         row.setResultRefJobId(Fixtures.JOB_ID);
         row.setResultRefAttemptNo(Fixtures.ATTEMPT_NO);
@@ -245,12 +251,12 @@ public class CmpAiFillServiceTest extends TestCase
         root.put("requestId", "af-p");
         ArrayNode decisions = root.putArray("decisions");
         ObjectNode d1 = decisions.addObject();
-        d1.put("propertyId", "CMP-REQ-0054");
+        d1.put("propertyId", "CMP-G08");
         d1.put("decision", "MATCHED");
         d1.putArray("sectionIds").add("S1");
         d1.put("reasonCode", "CLEAR_TITLE_MATCH");
         ObjectNode d2 = decisions.addObject();
-        d2.put("propertyId", "CMP-REQ-0047");
+        d2.put("propertyId", "CMP-G05");
         d2.put("decision", "MATCHED");
         d2.putArray("sectionIds").add("S3");
         d2.put("reasonCode", "CLEAR_TITLE_MATCH");
@@ -262,18 +268,15 @@ public class CmpAiFillServiceTest extends TestCase
         {
             byPid.put(e.getPropertyId(), e);
         }
-        assertEquals("已有保存优先保留，AI MATCHED 不覆盖", CmpAiFillMerge.STATE_SAVED,  byPid.get("CMP-REQ-0054").getState());
-        assertEquals("候选块被已有保存占用 → 转人工", CmpAiFillMerge.STATE_MANUAL_REQUIRED,  byPid.get("CMP-REQ-0047").getState());
-        boolean protectedSeen = false;
+        assertEquals("已有保存优先保留，AI MATCHED 不覆盖", CmpAiFillMerge.STATE_SAVED,  byPid.get("CMP-G08").getState());
+        // V1.1：工作台是声明式共享——同块被其它大类保存不拦 AI 建议（保存时须声明 sharedReferences）
+        assertEquals("同块跨大类可生成共享草稿", CmpAiFillMerge.STATE_AI_FILLED, byPid.get("CMP-G05").getState());
         for (Map<String, Object> rej : response.getRejections())
         {
-            if ("CMP-REQ-0047".equals(rej.get("propertyId"))
-                    && "PROTECTED_OCCUPIED".equals(rej.get("detail")))
-            {
-                protectedSeen = true;
-            }
+            assertFalse("合法共享不得报 PROTECTED_OCCUPIED",
+                    "CMP-G05".equals(rej.get("propertyId"))
+                            && "PROTECTED_OCCUPIED".equals(rej.get("detail")));
         }
-        assertTrue("拒绝明细含 PROTECTED_OCCUPIED", protectedSeen);
     }
 
     /** 人工草稿保护：不被 AI 覆盖；未知章节引用拒绝请求。 */
@@ -281,7 +284,7 @@ public class CmpAiFillServiceTest extends TestCase
     {
         AiFillPreviewRequest request = request();
         Map<String, List<String>> drafts = new LinkedHashMap<>();
-        drafts.put("CMP-REQ-0042", Arrays.asList("S2"));
+        drafts.put("CMP-G06", Arrays.asList("S2"));
         request.setManualDrafts(drafts);
 
         ObjectNode root = mapper.createObjectNode();
@@ -289,7 +292,7 @@ public class CmpAiFillServiceTest extends TestCase
         root.put("requestId", "af-d");
         ArrayNode decisions = root.putArray("decisions");
         ObjectNode d1 = decisions.addObject();
-        d1.put("propertyId", "CMP-REQ-0042");
+        d1.put("propertyId", "CMP-G06");
         d1.put("decision", "MATCHED");
         d1.putArray("sectionIds").add("S1");
         d1.put("reasonCode", "CLEAR_TITLE_MATCH");
@@ -299,7 +302,7 @@ public class CmpAiFillServiceTest extends TestCase
         AiFillEntry entry = null;
         for (AiFillEntry e : response.getEntries())
         {
-            if ("CMP-REQ-0042".equals(e.getPropertyId()))
+            if ("CMP-G06".equals(e.getPropertyId()))
             {
                 entry = e;
             }
@@ -310,7 +313,7 @@ public class CmpAiFillServiceTest extends TestCase
 
         AiFillPreviewRequest bad = request();
         Map<String, List<String>> unknown = new LinkedHashMap<>();
-        unknown.put("CMP-REQ-0042", Arrays.asList("S999"));
+        unknown.put("CMP-G06", Arrays.asList("S999"));
         bad.setManualDrafts(unknown);
         try
         {
@@ -368,7 +371,7 @@ public class CmpAiFillServiceTest extends TestCase
         aiClient.failure = null;
         aiClient.response = okResponse("af-retry");
         AiFillPreviewResponse response = service.preview(Fixtures.DOCUMENT_ID, request());
-        assertEquals("恢复后人工入口不受影响", 54,  response.getEntries().size());
+        assertEquals("恢复后条目集合仍为 9 个大类", 9,  response.getEntries().size());
     }
 
     /** 目录版本不符拒绝。 */
@@ -390,7 +393,7 @@ public class CmpAiFillServiceTest extends TestCase
     public void testHistoricalVersionEntryProtected() throws Exception
     {
         CmpPropertyValue row = new CmpPropertyValue();
-        row.setPropertyId("CMP-REQ-0001");
+        row.setPropertyId("CMP-G01");
         row.setDocumentId(Fixtures.DOCUMENT_ID);
         row.setResultRefJobId("pj-old-version");
         row.setResultRefAttemptNo(9);
@@ -403,7 +406,7 @@ public class CmpAiFillServiceTest extends TestCase
         ArrayNode decisions = root.withArray("decisions");
         decisions.removeAll();
         ObjectNode d1 = decisions.addObject();
-        d1.put("propertyId", "CMP-REQ-0001");
+        d1.put("propertyId", "CMP-G01");
         d1.put("decision", "MATCHED");
         d1.putArray("sectionIds").add("S1");
         d1.put("reasonCode", "CLEAR_TITLE_MATCH");
@@ -412,7 +415,7 @@ public class CmpAiFillServiceTest extends TestCase
         AiFillPreviewResponse response = service.preview(Fixtures.DOCUMENT_ID, request());
         for (AiFillEntry e : response.getEntries())
         {
-            if ("CMP-REQ-0001".equals(e.getPropertyId()))
+            if ("CMP-G01".equals(e.getPropertyId()))
             {
                 assertEquals("历史待核对条目保护：不同结果身份的 v2 正式值不被 AI 覆盖",
                         CmpAiFillMerge.STATE_SAVED, e.getState());
@@ -424,7 +427,7 @@ public class CmpAiFillServiceTest extends TestCase
     public void testAuthoritativeBlockOccupationBlocksCandidate() throws Exception
     {
         CmpPropertyValue row = new CmpPropertyValue();
-        row.setPropertyId("CMP-REQ-0047");
+        row.setPropertyId("CMP-G05");
         row.setDocumentId(Fixtures.DOCUMENT_ID);
         row.setResultRefJobId(Fixtures.JOB_ID);
         row.setResultRefAttemptNo(Fixtures.ATTEMPT_NO);
@@ -437,7 +440,7 @@ public class CmpAiFillServiceTest extends TestCase
         ArrayNode decisions = root.withArray("decisions");
         decisions.removeAll();
         ObjectNode d1 = decisions.addObject();
-        d1.put("propertyId", "CMP-REQ-0001");
+        d1.put("propertyId", "CMP-G01");
         d1.put("decision", "MATCHED");
         d1.putArray("sectionIds").add("S1");   // S1 的后代 S3 包含 0047 已占用的 B4
         d1.put("reasonCode", "CLEAR_TITLE_MATCH");
@@ -447,22 +450,18 @@ public class CmpAiFillServiceTest extends TestCase
         boolean blocked = false;
         for (Map<String, Object> rej : response.getRejections())
         {
-            if ("CMP-REQ-0001".equals(rej.get("propertyId"))
+            if ("CMP-G01".equals(rej.get("propertyId"))
                     && "PROTECTED_OCCUPIED".equals(rej.get("detail")))
             {
                 blocked = true;
             }
         }
-        assertTrue("后代占用 B4 → 候选 0001 PROTECTED_OCCUPIED", blocked);
+        assertFalse("V1.1：同块已由其它大类保存时，仍可生成共享草稿（保存需声明共享）", blocked);
         for (AiFillEntry e : response.getEntries())
         {
-            if ("CMP-REQ-0001".equals(e.getPropertyId()))
+            if ("CMP-G01".equals(e.getPropertyId()))
             {
-                assertEquals("候选被权威占用拦截",
-                        CmpAiFillMerge.STATE_MANUAL_REQUIRED, e.getState());
-                assertTrue(e.getReasonDetail().contains("B4"));
-                assertTrue(e.getReasonDetail().contains("CMP-REQ-0047"));
-                assertTrue(e.getReasonDetail().contains("已保存"));
+                assertEquals("合法共享建议", CmpAiFillMerge.STATE_AI_FILLED, e.getState());
             }
         }
     }
@@ -471,7 +470,7 @@ public class CmpAiFillServiceTest extends TestCase
     public void testUsageNotVerifiableFailsWhole() throws Exception
     {
         CmpPropertyValue row = new CmpPropertyValue();
-        row.setPropertyId("CMP-REQ-0047");
+        row.setPropertyId("CMP-G05");
         row.setDocumentId(Fixtures.DOCUMENT_ID);
         row.setResultRefJobId(Fixtures.JOB_ID);
         row.setResultRefAttemptNo(Fixtures.ATTEMPT_NO);
@@ -529,11 +528,11 @@ public class CmpAiFillServiceTest extends TestCase
         ArrayNode decisions = root.withArray("decisions");
         decisions.removeAll();
         ObjectNode d1 = decisions.addObject();
-        d1.put("propertyId", "CMP-REQ-0054");
+        d1.put("propertyId", "CMP-G08");
         d1.put("decision", "MANUAL_REQUIRED");
         d1.put("reasonCode", "NO_TITLE_MATCH");     // sectionIds 字段整体缺失
         ObjectNode d2 = decisions.addObject();
-        d2.put("propertyId", "CMP-REQ-0001");
+        d2.put("propertyId", "CMP-G01");
         d2.put("decision", "MATCHED");
         d2.putArray("sectionIds").add("S1");
         d2.put("reasonCode", "CLEAR_TITLE_MATCH");
@@ -543,7 +542,7 @@ public class CmpAiFillServiceTest extends TestCase
         boolean flagged = false;
         for (Map<String, Object> rej : response.getRejections())
         {
-            if ("CMP-REQ-0054".equals(rej.get("propertyId"))
+            if ("CMP-G08".equals(rej.get("propertyId"))
                     && "MALFORMED_COMBINATION".equals(rej.get("reason")))
             {
                 flagged = true;
@@ -552,12 +551,12 @@ public class CmpAiFillServiceTest extends TestCase
         assertTrue("缺失必填 sectionIds 的决定进 CMP 拒绝明细", flagged);
         for (AiFillEntry e : response.getEntries())
         {
-            if ("CMP-REQ-0054".equals(e.getPropertyId()))
+            if ("CMP-G08".equals(e.getPropertyId()))
             {
                 assertEquals("缺失字段是 CMP 校验拒绝，不是 AI 推断",
                         "CMP_VERIFIED", e.getReasonLayer());
             }
-            if ("CMP-REQ-0001".equals(e.getPropertyId()))
+            if ("CMP-G01".equals(e.getPropertyId()))
             {
                 assertEquals("同批合法 0001 正常生成草稿",
                         CmpAiFillMerge.STATE_AI_FILLED, e.getState());
@@ -621,13 +620,13 @@ public class CmpAiFillServiceTest extends TestCase
             public void run()
             {
                 // 桩 AI 运行中：目标 0001 被保存（同当前结果身份）
-                insertSavedRow("CMP-REQ-0001", "B1");
+                insertSavedRow("CMP-G01", "B1");
             }
         };
         AiFillPreviewResponse response = service.preview(Fixtures.DOCUMENT_ID, request());
         for (AiFillEntry e : response.getEntries())
         {
-            if ("CMP-REQ-0001".equals(e.getPropertyId()))
+            if ("CMP-G01".equals(e.getPropertyId()))
             {
                 assertEquals("AI 等待期间的新保存须被重新核验",
                         CmpAiFillMerge.STATE_SAVED, e.getState());
@@ -636,35 +635,33 @@ public class CmpAiFillServiceTest extends TestCase
     }
 
     /** r10 P1：AI 等待期间候选块被其他条目占用 → 候选转人工。 */
-    public void testOccupationDuringAiCallBlocksCandidate() throws Exception
+    public void testOccupationDuringAiCallIsSeenByReread() throws Exception
     {
         aiClient.response = okResponse("af-t2");
+        // 给 G05 一条 AI 决定：AI 返回前对 G05 的新保存必须被**第二次读取**看到（保护态）
+        ObjectNode d5 = ((ArrayNode) aiClient.response.path("decisions")).addObject();
+        d5.put("propertyId", "CMP-G05");
+        d5.put("decision", "MATCHED");
+        d5.putArray("sectionIds").add("S1");
+        d5.put("reasonCode", "CLEAR_TITLE_MATCH");
         aiClient.onCall = new Runnable()
         {
             public void run()
             {
-                // 桩 AI 运行中：0047 保存并实际占用 B1（0001 的候选块）
-                insertSavedRow("CMP-REQ-0047", "B1");
+                // 桩 AI 运行中：G05 被保存并实际占用 B1
+                insertSavedRow("CMP-G05", "B1");
             }
         };
         AiFillPreviewResponse response = service.preview(Fixtures.DOCUMENT_ID, request());
-        boolean blocked = false;
-        for (Map<String, Object> rej : response.getRejections())
-        {
-            if ("CMP-REQ-0001".equals(rej.get("propertyId"))
-                    && "PROTECTED_OCCUPIED".equals(rej.get("detail")))
-            {
-                blocked = true;
-            }
-        }
-        assertTrue("AI 等待期间的新占用须拦截候选", blocked);
+        Map<String, AiFillEntry> byPid = new LinkedHashMap<>();
         for (AiFillEntry e : response.getEntries())
         {
-            if ("CMP-REQ-0001".equals(e.getPropertyId()))
-            {
-                assertEquals(CmpAiFillMerge.STATE_MANUAL_REQUIRED, e.getState());
-            }
+            byPid.put(e.getPropertyId(), e);
         }
+        assertEquals("AI 等待期间的新保存必须被发现（第二次读取）",
+                CmpAiFillMerge.STATE_SAVED, byPid.get("CMP-G05").getState());
+        assertEquals("V1.1 声明式共享：同块可生成共享草稿",
+                CmpAiFillMerge.STATE_AI_FILLED, byPid.get("CMP-G01").getState());
     }
 
     /** r10 P1：AI 等待期间占用变为不可核验（新增损坏 v2 行）→ 整次失败。 */
@@ -675,7 +672,7 @@ public class CmpAiFillServiceTest extends TestCase
         {
             public void run()
             {
-                insertSavedRow("CMP-REQ-0047");
+                insertSavedRow("CMP-G05");
             }
         };
         try
@@ -709,6 +706,257 @@ public class CmpAiFillServiceTest extends TestCase
         }
         // 请求在归并前拒绝：本次调用计数不变（该次预览未完成 AI 决策归并）
         assertTrue(aiClient.calls >= callsBefore);
+    }
+
+    /** V1.1 §4.2：旧逐条 AI 模式（sourceCoverage=false）必须明确拒绝。 */
+    public void testLegacyAiModeRejected() throws Exception
+    {
+        AiFillPreviewRequest legacy = new AiFillPreviewRequest();
+        legacy.setCatalogVersion("cmp-requirements-v1");
+        try
+        {
+            service.preview(Fixtures.DOCUMENT_ID, legacy);
+            fail("旧逐条 AI 模式必须拒绝");
+        }
+        catch (CmpException e)
+        {
+            assertEquals(409, e.getHttpStatus());
+            assertEquals("AI_FILL_WORKBENCH_ONLY", e.getErrorCode());
+        }
+        assertEquals("拒绝时不得调用 AI", 0, aiClient.calls);
+    }
+
+    /** V1.1 §4.2：AI 输出小类 ID 被拒绝；不同大类引用同一原文属合法共享。 */
+    public void testSmallClassDecisionRejectedAndGroupSharingAccepted() throws Exception
+    {
+        ObjectNode root = mapper.createObjectNode();
+        root.put("schemaVersion", 1);
+        root.put("requestId", "af-v11");
+        ArrayNode decisions = root.putArray("decisions");
+        ObjectNode leaf = decisions.addObject();
+        leaf.put("propertyId", "CMP-REQ-0051");       // 小类：不是候选目标
+        leaf.put("decision", "MATCHED");
+        leaf.putArray("sectionIds").add("S1");
+        leaf.put("reasonCode", "CLEAR_TITLE_MATCH");
+        ObjectNode g1 = decisions.addObject();
+        g1.put("propertyId", "CMP-G01");
+        g1.put("decision", "MATCHED");
+        g1.putArray("sectionIds").add("S1");
+        g1.put("reasonCode", "CLEAR_TITLE_MATCH");
+        ObjectNode g5 = decisions.addObject();
+        g5.put("propertyId", "CMP-G05");
+        g5.put("decision", "MATCHED");
+        g5.putArray("sectionIds").add("S1");          // 同一原文 → 合法共享
+        g5.put("reasonCode", "CLEAR_TITLE_MATCH");
+        aiClient.response = root;
+
+        AiFillPreviewResponse response = service.preview(Fixtures.DOCUMENT_ID, request());
+        Map<String, AiFillEntry> byPid = new LinkedHashMap<>();
+        for (AiFillEntry e : response.getEntries())
+        {
+            byPid.put(e.getPropertyId(), e);
+        }
+        assertEquals("小类不得出现在候选条目集合", null, byPid.get("CMP-REQ-0051"));
+        boolean unknownRejected = false;
+        for (Map<String, Object> rej : response.getRejections())
+        {
+            if ("CMP-REQ-0051".equals(rej.get("propertyId"))
+                    && "UNKNOWN_PROPERTY".equals(rej.get("reason")))
+            {
+                unknownRejected = true;
+            }
+        }
+        assertTrue("小类 ID 必须按未知目标拒绝", unknownRejected);
+        assertEquals("大类 A.1 正常生成草稿", CmpAiFillMerge.STATE_AI_FILLED, byPid.get("CMP-G01").getState());
+        assertEquals("同原文被两个大类引用属合法共享", CmpAiFillMerge.STATE_AI_FILLED, byPid.get("CMP-G05").getState());
+    }
+
+    // ---------------------------------------------------------------- V1.1 同名大类规则
+
+    /** 把指定章节的标题改成给定值，并重建已核验结果（新任务行成为 latest）。 */
+    private void reseedSectionTitle(String sectionId, String title) throws Exception
+    {
+        reseedStructure(structure ->
+        {
+            for (JsonNode section : structure.path("sections"))
+            {
+                if (sectionId.equals(section.path("sectionId").asText()))
+                {
+                    ((ObjectNode) section).put("title", title);
+                }
+            }
+        });
+    }
+
+    /** 修改已核验结构并重新发布（新任务行成为 latest）。 */
+    private void reseedStructure(java.util.function.Consumer<ObjectNode> mutator) throws Exception
+    {
+        byte[] original = Fixtures.structureBytes();
+        ObjectNode structure = (ObjectNode) com.ruoyi.cmp.util.CanonicalJson.parseObject(
+                new String(original, java.nio.charset.StandardCharsets.UTF_8));
+        mutator.accept(structure);
+        byte[] structureBytes = com.ruoyi.cmp.util.CanonicalJson.canonical(structure)
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        String structureSha = CmpIds.sha256Hex(structureBytes);
+        ObjectNode manifest = Fixtures.manifest(structureBytes, structureSha);
+        byte[] manifestBytes = Fixtures.manifestBytes(manifest);
+        String manifestSha = CmpIds.sha256Hex(manifestBytes);
+        storage.seed("cmp-structured", Fixtures.MANIFEST_KEY, manifestBytes);
+        storage.seed("cmp-structured", Fixtures.STRUCTURE_KEY, structureBytes);
+        CmpParseJob job = Fixtures.succeededJob(manifestSha);
+        job.setCmpJobId("cmpj-samename" + String.format("%019d", System.nanoTime() % 1000000000L));
+        job.setCreatedAt(new java.util.Date(System.currentTimeMillis() + 1000L));
+        parseJobMapper.insert(job);
+        this.verifiedManifestSha = manifestSha;
+    }
+
+    private static ObjectNode singleDecision(String propertyId, String decision, String... sectionIds)
+    {
+        ObjectNode root = new ObjectMapper().createObjectNode();
+        root.put("schemaVersion", 1);
+        root.put("requestId", "af-same");
+        ArrayNode decisions = root.putArray("decisions");
+        ObjectNode d = decisions.addObject();
+        d.put("propertyId", propertyId);
+        d.put("decision", decision);
+        ArrayNode arr = d.putArray("sectionIds");
+        for (String sid : sectionIds)
+        {
+            arr.add(sid);
+        }
+        d.put("reasonCode", "MATCHED".equals(decision) ? "CLEAR_TITLE_MATCH" : "NO_TITLE_MATCH");
+        return root;
+    }
+
+    /**
+     * AC06 反例：标题与 A.8 完全相同，AI 却给了 CMP-G01。
+     * 服务端必须强制归入 CMP-G09，并让错误目标按 SAME_NAME_MISMATCH 转人工。
+     */
+    public void testSameNameSectionOverridesWrongAiGroup() throws Exception
+    {
+        reseedSectionTitle("S1", "A.8 次级供应商构型管理");
+        ObjectNode root = singleDecision("CMP-G01", "MATCHED", "S1");
+        ObjectNode manual = ((ArrayNode) root.path("decisions")).addObject();
+        manual.put("propertyId", "CMP-G09");
+        manual.put("decision", "MANUAL_REQUIRED");
+        manual.putArray("sectionIds");
+        manual.put("reasonCode", "NO_TITLE_MATCH");
+        aiClient.response = root;
+
+        AiFillPreviewResponse response = service.preview(Fixtures.DOCUMENT_ID, request());
+        Map<String, AiFillEntry> byPid = new LinkedHashMap<>();
+        for (AiFillEntry e : response.getEntries())
+        {
+            byPid.put(e.getPropertyId(), e);
+        }
+        assertEquals("同名章节必须归入正确大类", CmpAiFillMerge.STATE_AI_FILLED, byPid.get("CMP-G09").getState());
+        assertEquals("SAME_NAME_MATCH", byPid.get("CMP-G09").getReasonCode());
+        assertEquals("CMP_VERIFIED", byPid.get("CMP-G09").getReasonLayer());
+        assertTrue("来源必须包含同名章节 S1", byPid.get("CMP-G09").getSectionIds().contains("S1"));
+        assertEquals("错误大类不得生成草稿", CmpAiFillMerge.STATE_MANUAL_REQUIRED, byPid.get("CMP-G01").getState());
+        assertEquals("SAME_NAME_MISMATCH", byPid.get("CMP-G01").getReasonCode());
+        assertEquals("CMP_VERIFIED", byPid.get("CMP-G01").getReasonLayer());
+        assertEquals("条目集合仍为 9 个大类", 9, response.getEntries().size());
+    }
+
+    /** 规范化：去编号/空格/标点后同名同样命中；AI 完全没给该大类也要补草稿。 */
+    public void testSameNameNormalizationAndForcedWhenAiOmits() throws Exception
+    {
+        reseedSectionTitle("S1", "A.8次级供应商构型管理：");
+        // AI 只给了错误大类，完全没有 CMP-G09
+        aiClient.response = singleDecision("CMP-G01", "MATCHED", "S1");
+
+        AiFillPreviewResponse response = service.preview(Fixtures.DOCUMENT_ID, request());
+        Map<String, AiFillEntry> byPid = new LinkedHashMap<>();
+        for (AiFillEntry e : response.getEntries())
+        {
+            byPid.put(e.getPropertyId(), e);
+        }
+        assertEquals("去空格/标点后同名仍须归入", CmpAiFillMerge.STATE_AI_FILLED, byPid.get("CMP-G09").getState());
+        assertEquals("SAME_NAME_MATCH", byPid.get("CMP-G09").getReasonCode());
+        assertTrue(byPid.get("CMP-G09").getSectionIds().contains("S1"));
+    }
+
+    /** 反向对照：相似但不同名（少了“构型”）不得强制，AI 决定照常生效。 */
+    public void testSimilarButNotSameTitleIsNotForced() throws Exception
+    {
+        reseedSectionTitle("S1", "次级供应商管理");
+        aiClient.response = singleDecision("CMP-G01", "MATCHED", "S1");
+
+        AiFillPreviewResponse response = service.preview(Fixtures.DOCUMENT_ID, request());
+        Map<String, AiFillEntry> byPid = new LinkedHashMap<>();
+        for (AiFillEntry e : response.getEntries())
+        {
+            byPid.put(e.getPropertyId(), e);
+        }
+        assertEquals("非同名不得强制归入 G09",
+                CmpAiFillMerge.STATE_MANUAL_REQUIRED, byPid.get("CMP-G09").getState());
+        assertEquals("AI 的 G01 决定照常生效",
+                CmpAiFillMerge.STATE_AI_FILLED, byPid.get("CMP-G01").getState());
+        assertEquals("CLEAR_TITLE_MATCH", byPid.get("CMP-G01").getReasonCode());
+    }
+
+    /**
+     * AC06 关键反例：同名章节在 AI 选中父章节的**后代**里。
+     * 父章节展开不得把该后代（及其块）带进错误大类；正确大类仍须拿到它。
+     */
+    public void testSameNameDescendantOfSelectedParentIsExcludedFromWrongGroup() throws Exception
+    {
+        reseedSectionTitle("S2", "A.8 次级供应商构型管理");
+        aiClient.response = singleDecision("CMP-G01", "MATCHED", "S1");
+
+        AiFillPreviewResponse response = service.preview(Fixtures.DOCUMENT_ID, request());
+        Map<String, AiFillEntry> byPid = new LinkedHashMap<>();
+        for (AiFillEntry e : response.getEntries())
+        {
+            byPid.put(e.getPropertyId(), e);
+        }
+        AiFillEntry wrong = byPid.get("CMP-G01");
+        assertEquals(CmpAiFillMerge.STATE_AI_FILLED, wrong.getState());
+        assertFalse("父章节展开不得包含同名后代 S2", wrong.getSectionIds().contains("S2"));
+        assertTrue("父章节自身内容仍保留", wrong.getSectionIds().contains("S1"));
+        assertEquals("剔除同名后代后保存不得再展开", Boolean.FALSE, wrong.getIncludeDescendants());
+        AiFillEntry right = byPid.get("CMP-G09");
+        assertEquals("同名后代必须归入正确大类", CmpAiFillMerge.STATE_AI_FILLED, right.getState());
+        assertTrue("正确大类来源包含 S2", right.getSectionIds().contains("S2"));
+        assertFalse("正确大类不应包含父章节", right.getSectionIds().contains("S1"));
+    }
+
+    /** 父章节的全部内容都属于同名后代 → 错误大类必须转人工，不能靠“空来源”落草稿。 */
+    public void testParentWithOnlySameNameDescendantBecomesManual() throws Exception
+    {
+        reseedStructure(structure ->
+        {
+            for (JsonNode section : structure.path("sections"))
+            {
+                String sid = section.path("sectionId").asText();
+                if ("S1".equals(sid))
+                {
+                    ((com.fasterxml.jackson.databind.node.ArrayNode)
+                            section.path("directBlockIds")).removeAll();
+                }
+                if ("S2".equals(sid))
+                {
+                    ((ObjectNode) section).put("title", "A.8 次级供应商构型管理");
+                }
+                if ("S3".equals(sid))
+                {
+                    ((ObjectNode) section).putNull("parentId");   // S3 移出 S1，S1 子树只剩 S2
+                }
+            }
+        });
+        aiClient.response = singleDecision("CMP-G01", "MATCHED", "S1");
+
+        AiFillPreviewResponse response = service.preview(Fixtures.DOCUMENT_ID, request());
+        Map<String, AiFillEntry> byPid = new LinkedHashMap<>();
+        for (AiFillEntry e : response.getEntries())
+        {
+            byPid.put(e.getPropertyId(), e);
+        }
+        assertEquals("错误大类必须转人工", CmpAiFillMerge.STATE_MANUAL_REQUIRED, byPid.get("CMP-G01").getState());
+        assertEquals("SAME_NAME_MISMATCH", byPid.get("CMP-G01").getReasonCode());
+        assertEquals("CMP_VERIFIED", byPid.get("CMP-G01").getReasonLayer());
+        assertEquals("同名后代仍归入正确大类", CmpAiFillMerge.STATE_AI_FILLED, byPid.get("CMP-G09").getState());
     }
 
     private void insertSavedRow(String propertyId, String blockId)
@@ -767,18 +1015,18 @@ public class CmpAiFillServiceTest extends TestCase
     /** r11 P1：正式值先于请求存在 + 同条目有草稿 → 状态须 SAVED（正式优先）。 */
     public void testSavedBeatsManualDraftExisting() throws Exception
     {
-        insertSavedRow("CMP-REQ-0001", "B1");   // 正式值在调用前已存在
+        insertSavedRow("CMP-G01", "B1");   // 正式值在调用前已存在
 
         AiFillPreviewRequest request = request();
         Map<String, List<String>> drafts = new LinkedHashMap<>();
-        drafts.put("CMP-REQ-0001", Arrays.asList("S2"));   // 同条目人工草稿
+        drafts.put("CMP-G01", Arrays.asList("S2"));   // 同条目人工草稿
         request.setManualDrafts(drafts);
         aiClient.response = okResponse("af-p1");
 
         AiFillPreviewResponse response = service.preview(Fixtures.DOCUMENT_ID, request);
         for (AiFillEntry e : response.getEntries())
         {
-            if ("CMP-REQ-0001".equals(e.getPropertyId()))
+            if ("CMP-G01".equals(e.getPropertyId()))
             {
                 assertEquals("正式保存优先于人工草稿", CmpAiFillMerge.STATE_SAVED, e.getState());
             }
@@ -790,7 +1038,7 @@ public class CmpAiFillServiceTest extends TestCase
     {
         AiFillPreviewRequest request = request();
         Map<String, List<String>> drafts = new LinkedHashMap<>();
-        drafts.put("CMP-REQ-0001", Arrays.asList("S2"));
+        drafts.put("CMP-G01", Arrays.asList("S2"));
         request.setManualDrafts(drafts);
 
         aiClient.response = okResponse("af-p2");
@@ -798,14 +1046,14 @@ public class CmpAiFillServiceTest extends TestCase
         {
             public void run()
             {
-                insertSavedRow("CMP-REQ-0001", "B1");   // AI 等待期间保存
+                insertSavedRow("CMP-G01", "B1");   // AI 等待期间保存
             }
         };
 
         AiFillPreviewResponse response = service.preview(Fixtures.DOCUMENT_ID, request);
         for (AiFillEntry e : response.getEntries())
         {
-            if ("CMP-REQ-0001".equals(e.getPropertyId()))
+            if ("CMP-G01".equals(e.getPropertyId()))
             {
                 assertEquals("等待期间的新保存优先于草稿",
                         CmpAiFillMerge.STATE_SAVED, e.getState());
@@ -846,13 +1094,13 @@ public class CmpAiFillServiceTest extends TestCase
         assertEquals("每次收集只读一次保存记录（保护与占用共用快照）", 2, used);
 
         // 且占用判据确实来自该快照：新保存的行在第二次收集后使目标转为 SAVED
-        insertSavedRow("CMP-REQ-0001", "B1");
+        insertSavedRow("CMP-G01", "B1");
         before = reads[0];
         AiFillPreviewResponse response = svc.preview(Fixtures.DOCUMENT_ID, request());
         assertEquals(2, reads[0] - before);
         for (AiFillEntry e : response.getEntries())
         {
-            if ("CMP-REQ-0001".equals(e.getPropertyId()))
+            if ("CMP-G01".equals(e.getPropertyId()))
             {
                 assertEquals("第二次收集见到新保存 → SAVED",
                         CmpAiFillMerge.STATE_SAVED, e.getState());
@@ -868,11 +1116,11 @@ public class CmpAiFillServiceTest extends TestCase
      */
     public void testSupersededDraftOccupiesNoBlock() throws Exception
     {
-        insertSavedRow("CMP-REQ-0047", "B4");   // 正式值只占 B4
+        insertSavedRow("CMP-G05", "B4");   // 正式值只占 B4
 
         AiFillPreviewRequest request = request();
         Map<String, List<String>> drafts = new LinkedHashMap<>();
-        drafts.put("CMP-REQ-0047", Arrays.asList("S2"));
+        drafts.put("CMP-G05", Arrays.asList("S2"));
         request.setManualDrafts(drafts);
         aiClient.response = okResponse("af-r12");
         ((ObjectNode) aiClient.response.path("decisions").get(0)).putArray("sectionIds").add("S2");
@@ -881,11 +1129,11 @@ public class CmpAiFillServiceTest extends TestCase
         AiFillPreviewResponse response = service.preview(Fixtures.DOCUMENT_ID, request);
         for (AiFillEntry e : response.getEntries())
         {
-            if ("CMP-REQ-0047".equals(e.getPropertyId()))
+            if ("CMP-G05".equals(e.getPropertyId()))
             {
                 assertEquals("正式值优先 → SAVED", CmpAiFillMerge.STATE_SAVED, e.getState());
             }
-            if ("CMP-REQ-0001".equals(e.getPropertyId()))
+            if ("CMP-G01".equals(e.getPropertyId()))
             {
                 assertEquals("被取代草稿不占块 → 0001 仍可填充",
                         CmpAiFillMerge.STATE_AI_FILLED, e.getState());
@@ -893,7 +1141,7 @@ public class CmpAiFillServiceTest extends TestCase
         }
         for (Map<String, Object> rej : response.getRejections())
         {
-            if ("CMP-REQ-0001".equals(rej.get("propertyId")))
+            if ("CMP-G01".equals(rej.get("propertyId")))
             {
                 fail("0001 不应被拒绝：" + rej);
             }
@@ -945,12 +1193,12 @@ public class CmpAiFillServiceTest extends TestCase
         root.put("requestId", "af-r13");
         ArrayNode decisions = root.putArray("decisions");
         ObjectNode d1 = decisions.addObject();
-        d1.put("propertyId", "CMP-REQ-0001");
+        d1.put("propertyId", "CMP-G01");
         d1.put("decision", "MATCHED");
         d1.putArray("sectionIds").add("S3");     // 无实块，也无后代
         d1.put("reasonCode", "CLEAR_TITLE_MATCH");
         ObjectNode d2 = decisions.addObject();
-        d2.put("propertyId", "CMP-REQ-0004");
+        d2.put("propertyId", "CMP-G03");
         d2.put("decision", "MATCHED");
         d2.putArray("sectionIds").add("S1");     // 自己无实块，子节 S2 有内容
         d2.put("reasonCode", "CLEAR_TITLE_MATCH");
@@ -961,7 +1209,7 @@ public class CmpAiFillServiceTest extends TestCase
         boolean phantomRejected = false;
         for (Map<String, Object> rej : response.getRejections())
         {
-            if ("CMP-REQ-0001".equals(rej.get("propertyId"))
+            if ("CMP-G01".equals(rej.get("propertyId"))
                     && "EMPTY_SECTION".equals(rej.get("reason")))
             {
                 phantomRejected = true;
@@ -970,12 +1218,12 @@ public class CmpAiFillServiceTest extends TestCase
         assertTrue("只引用不存在块的章节须判 EMPTY_SECTION", phantomRejected);
         for (AiFillEntry e : response.getEntries())
         {
-            if ("CMP-REQ-0001".equals(e.getPropertyId()))
+            if ("CMP-G01".equals(e.getPropertyId()))
             {
                 assertEquals("幻影块章节不得判 AI_FILLED",
                         CmpAiFillMerge.STATE_MANUAL_REQUIRED, e.getState());
             }
-            if ("CMP-REQ-0004".equals(e.getPropertyId()))
+            if ("CMP-G03".equals(e.getPropertyId()))
             {
                 assertEquals("实块章节正常填充",
                         CmpAiFillMerge.STATE_AI_FILLED, e.getState());
@@ -984,7 +1232,11 @@ public class CmpAiFillServiceTest extends TestCase
         }
     }
 
-    public void testParentAndChildCompetitionNamesBothEntries() throws Exception
+    /**
+     * V1.1：两个不同大类引用同一原文块是**合法共享建议**（保存时声明 sharedReferences）。
+     * 旧版「争用同一内容 → 双方转人工」只在 shared=false 的旧模式下成立（见 CmpAiFillMergeTest）。
+     */
+    public void testParentAndChildCompetitionBecomesLegalSharing() throws Exception
     {
         aiClient.response = okResponse("af-competition");
         ObjectNode child = (ObjectNode) aiClient.response.path("decisions").get(1);
@@ -994,14 +1246,15 @@ public class CmpAiFillServiceTest extends TestCase
         for (AiFillEntry entry : response.getEntries())
         {
             String pid = entry.getPropertyId();
-            if ("CMP-REQ-0001".equals(pid) || "CMP-REQ-0046".equals(pid))
+            if ("CMP-G01".equals(pid) || "CMP-G07".equals(pid))
             {
-                assertEquals(CmpAiFillMerge.STATE_MANUAL_REQUIRED, entry.getState());
-                assertTrue(entry.getReasonDetail().contains("与 AI 建议条目争用"));
-                assertTrue(entry.getReasonDetail().contains("B4"));
-                assertTrue(entry.getReasonDetail().contains(
-                        "CMP-REQ-0001".equals(pid) ? "CMP-REQ-0046" : "CMP-REQ-0001"));
+                assertEquals("同块跨大类共享建议", CmpAiFillMerge.STATE_AI_FILLED, entry.getState());
             }
+        }
+        for (Map<String, Object> rej : response.getRejections())
+        {
+            assertFalse("共享模式下不得报 MULTI_CLAIM",
+                    "MULTI_CLAIM".equals(rej.get("detail")));
         }
     }
 

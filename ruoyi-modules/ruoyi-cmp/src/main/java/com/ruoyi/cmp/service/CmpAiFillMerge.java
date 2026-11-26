@@ -139,6 +139,27 @@ public final class CmpAiFillMerge
                                 Map<String, List<String>> blockMap,
                                 List<String> allProps, Set<String> knownSections)
     {
+        return merge(decisions, prior, occupiedBlocks, blockMap, allProps, knownSections, false);
+    }
+
+    public static Outcome merge(List<Decision> decisions, Map<String, String> prior,
+                                Set<String> occupiedBlocks, Map<String, List<String>> blockMap,
+                                List<String> allProps, Set<String> knownSections, boolean shared)
+    {
+        return merge(decisions, prior, occupiedBlocks, blockMap, allProps, knownSections, shared,
+                java.util.Collections.<String, String>emptyMap());
+    }
+
+    /**
+     * @param forcedManual 服务端确定性规则判定的"必须转人工"目标 → 原因码
+     *                     （V1.1 同名规则：AI 把同名章节给了错误大类 → {@code SAME_NAME_MISMATCH}）。
+     *                     该目标的 MATCHED 决定一律不进草稿，原因优先于其它预检。
+     */
+    public static Outcome merge(List<Decision> decisions, Map<String, String> prior,
+                                Set<String> occupiedBlocks, Map<String, List<String>> blockMap,
+                                List<String> allProps, Set<String> knownSections, boolean shared,
+                                Map<String, String> forcedManual)
+    {
         Map<String, Integer> decisionCount = new LinkedHashMap<>();
         for (Decision d : decisions)
         {
@@ -170,6 +191,13 @@ public final class CmpAiFillMerge
             if (!allProps.contains(pid))
             {
                 audit.add(new Rejection(pid, "UNKNOWN_PROPERTY", null, null, null));
+                continue;
+            }
+            String forcedReason = forcedManual.get(pid);
+            if (forcedReason != null && DECISION_MATCHED.equals(d.decision))
+            {
+                // 服务端同名规则优先：即使 AI 给了 MATCHED，也按明确原因转人工
+                illegal.put(pid, pair(forcedReason, null, null, "SAME_NAME_MISMATCH"));
                 continue;
             }
             if (decisionCount.get(pid) > 1)
@@ -247,7 +275,7 @@ public final class CmpAiFillMerge
                 String occupiedBlock = null;
                 for (String b : candidateBlocks)
                 {
-                    if (occupiedBlocks.contains(b))
+                    if (!shared && occupiedBlocks.contains(b))
                     {
                         occupiedBlock = b;
                         break;
@@ -323,7 +351,7 @@ public final class CmpAiFillMerge
                     competingProperties.addAll(claimants);
                 }
             }
-            if (sharedBlock != null)
+            if (!shared && sharedBlock != null)
             {
                 finalStates.put(pid, STATE_MANUAL_REQUIRED);
                 competingProperties.remove(pid);

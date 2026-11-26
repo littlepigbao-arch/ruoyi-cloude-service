@@ -98,8 +98,30 @@ public class FakeCmpPropertyValueMapper implements CmpPropertyValueMapper
         dst.setValueJson(src.getValueJson());
         dst.setValueSha256(src.getValueSha256());
         dst.setVersionNo(src.getVersionNo());
+        dst.setCleared(src.getCleared());
         dst.setCreatedAt(src.getCreatedAt());
         return dst;
+    }
+
+    /** 测试辅助：快照（用于模拟事务回滚——替身没有真实事务）。 */
+    public List<CmpPropertyValue> snapshot()
+    {
+        List<CmpPropertyValue> out = new ArrayList<>();
+        for (CmpPropertyValue row : rows)
+        {
+            out.add(copy(row));
+        }
+        return out;
+    }
+
+    /** 测试辅助：恢复到快照（模拟 `@Transactional` 回滚）。 */
+    public void restore(List<CmpPropertyValue> snapshot)
+    {
+        rows.clear();
+        for (CmpPropertyValue row : snapshot)
+        {
+            rows.add(copy(row));
+        }
     }
 
     /** 测试辅助：当前行数。 */

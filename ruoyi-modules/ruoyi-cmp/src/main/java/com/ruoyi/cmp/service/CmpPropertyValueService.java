@@ -13,6 +13,7 @@ import com.ruoyi.cmp.mapper.CmpDocumentMapper;
 import com.ruoyi.cmp.mapper.CmpParseJobMapper;
 import com.ruoyi.cmp.mapper.CmpPropertyValueMapper;
 import com.ruoyi.cmp.util.CanonicalJson;
+import com.ruoyi.cmp.util.CmpValueSchemas;
 import com.ruoyi.cmp.util.IsoTime;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -49,9 +50,11 @@ import java.util.Date;
 public class CmpPropertyValueService
 {
     /** v1（演示时代）值版本：只读兼容，不再写入。 */
-    public static final String VALUE_SCHEMA_VERSION = "cmp-property-value-1";
+    public static final String VALUE_SCHEMA_VERSION = CmpValueSchemas.V1;
     /** v2（本批正式条目）值版本。 */
-    public static final String VALUE_SCHEMA_VERSION_V2 = "cmp-property-value-2";
+    public static final String VALUE_SCHEMA_VERSION_V2 = CmpValueSchemas.V2;
+    /** v3（填充工作台）：含 targetKind / sharedBlockIds / cleared。 */
+    public static final String VALUE_SCHEMA_VERSION_V3 = CmpValueSchemas.V3;
     private static final Logger log = LoggerFactory.getLogger(CmpPropertyValueService.class);
 
     public static final String METHOD = "SECTION_SELECTION";
@@ -107,10 +110,36 @@ public class CmpPropertyValueService
     }
 
     /**
+     * V1.1 §4.4：旧逐条入口停止写入。
+     *
+     * <p>写入目标收敛为 9 个 A. 大类后，旧逐条入口（按小类）只保留目录、归类说明与
+     * 历史回查。为与工作台**共用同一大类校验**，先调
+     * {@link CmpRequirementCatalog#requireWritableFillTarget(String)}：
+     * 小类 → {@code FILL_TARGET_NOT_GROUP}（422）、未知 → {@code REQUIREMENT_UNKNOWN}；
+     * 即使请求的是大类，本入口也不再承担写入（返回 {@code LEGACY_ENTRY_READ_ONLY}）。</p>
+     */
+    void requireLegacyEntryReadOnly(PropertyValueRequest request) throws CmpException
+    {
+        if (request == null)
+        {
+            throw CmpException.badRequest("INVALID_REQUEST", "请求体必填");
+        }
+        if (request.getPropertyId() == null || request.getPropertyId().trim().isEmpty())
+        {
+            throw CmpException.badRequest("MISSING_PROPERTY_ID", "propertyId 必填");
+        }
+        catalog.requireWritableFillTarget(request.getPropertyId());
+        throw CmpException.unprocessable("LEGACY_ENTRY_READ_ONLY",
+                "旧逐条入口已停止写入：小类只用于归类说明与历史回查，"
+                        + "请在「AI 填充（工作台）/ 整体填充结果」中按大类保存");
+    }
+
+    /**
      * B1 预览（不落库）
      */
     public ObjectNode preview(String documentId, PropertyValueRequest request) throws CmpException
     {
+        requireLegacyEntryReadOnly(request);
         Assembly assembly = assemble(documentId, request);
         ObjectNode response = CanonicalJson.obj();
         response.put("propertyId", request.getPropertyId());
@@ -131,6 +160,7 @@ public class CmpPropertyValueService
      */
     public PropertyValueView save(String documentId, PropertyValueRequest request) throws CmpException
     {
+        requireLegacyEntryReadOnly(request);
         // 慢速读取（manifest/structure/资产实物核验）全部在事务外完成（§4.4）
         Assembly assembly = assemble(documentId, request);
         if (assembly.value.path("items").size() == 0)
@@ -195,6 +225,12 @@ public class CmpPropertyValueService
      */
     Assembly assemble(String documentId, PropertyValueRequest request) throws CmpException
     {
+        return assemble(documentId, request, null);
+    }
+
+    Assembly assemble(String documentId, PropertyValueRequest request,
+                      CmpResultService.VerifiedResult currentResult) throws CmpException
+    {
         validateRequest(request);
         CmpDocument document = documentMapper.selectByDocumentId(documentId);
         if (document == null)
@@ -227,7 +263,8 @@ public class CmpPropertyValueService
             throw CmpException.unprocessable("RESULT_ID_NOT_ALLOWED",
                     "正式条目保存不接受指定 resultId，请使用当前结果");
         }
-        CmpResultService.VerifiedResult verified = resultService.requireVerified(documentId);
+        CmpResultService.VerifiedResult verified = currentResult == null
+                ? resultService.requireVerified(documentId) : currentResult;
 
         // §5 结果身份：前端浏览版本必须与当前核验结果一致，否则 409，不静默换新内容
         requireResultIdentity(verified, request.getResultIdentity());
@@ -358,6 +395,19 @@ public class CmpPropertyValueService
         value.set("warnings", warnings);
 
         return new Assembly(verified, requested, resolvedSorted, value);
+    }
+
+    PropertyValueView saveShared(String documentId, PropertyValueRequest request,
+                                CmpResultService.VerifiedResult verified) throws CmpException
+    {
+        requireLegacyEntryReadOnly(request);
+        request.setSharedReferences(true);
+        Assembly assembly = assemble(documentId, request, verified);
+        if (assembly.value.path("items").isEmpty())
+        {
+            throw CmpException.unprocessable("EMPTY_VALUE", "所选章节没有可保存内容");
+        }
+        return writerOrLocal().writeVersion(documentId, request, assembly.value, assembly.verified);
     }
 
     /**

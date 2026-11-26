@@ -13,6 +13,7 @@ import com.ruoyi.cmp.dto.AiFillPreviewRequest;
 import com.ruoyi.cmp.dto.AiFillPreviewResponse;
 import com.ruoyi.cmp.dto.ResultIdentity;
 import com.ruoyi.cmp.mapper.CmpPropertyValueMapper;
+import com.ruoyi.cmp.util.CmpValueSchemas;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -94,6 +95,15 @@ public class CmpAiFillService
                     "目录版本不匹配：请求 " + request.getCatalogVersion()
                             + "，服务端 " + CmpRequirementCatalog.CATALOG_VERSION);
         }
+        // V1.1 §4.2：AI 候选目标与配对输出**仅包含 9 个 A. 大类**。
+        // 旧逐条入口（按小类生成草稿）已停止——旧客户端不带 sourceCoverage 时明确拒绝，
+        // 避免服务端仍按 54 个小类产出草稿。
+        if (!request.isSourceCoverage())
+        {
+            throw CmpException.conflict("AI_FILL_WORKBENCH_ONLY",
+                    "AI 填充已收敛为按大类配对，请使用填充工作台入口（sourceCoverage=true）；"
+                            + "旧逐条入口只提供归类说明与历史回查");
+        }
         CmpResultService.VerifiedResult verified = resultService.requireVerified(documentId);
         ResultIdentity identity = identityOf(verified);
         requireSameIdentity(request.getResultIdentity(), identity);
@@ -107,6 +117,8 @@ public class CmpAiFillService
 
         // ---- T2：两棵树（权威数据、白名单字段）----
         ArrayNode sourceTree = buildSourceTree(sections);
+        // V1.1：目标树只有 9 个大类可作候选（propertyId=groupId, targetKind=GROUP）；
+        // 54 个小类仅作为分组的子节点说明（不带 propertyId，不能作为候选目标）。
         ArrayNode formalTree = buildFormalTree();
 
         // 源树结构与块映射（供归并；knownSections 从已核验结构取）
@@ -158,6 +170,13 @@ public class CmpAiFillService
         wire.put("requestId", requestId);
         wire.set("sourceTree", sourceTree);
         wire.set("formalTree", formalTree);
+        // V1.1 §4.2：候选目标只有 9 个大类。小类只作为大类的归类说明出现在 children；
+        // 内容符合小类说明时也必须输出该小类所属**大类**的 propertyId。
+        wire.put("matchingPolicy", "按原文覆盖配对，候选目标只有 9 个 A. 大类（带 propertyId 的节点）。"
+                + "大类名称与章节标题明确同名时直接归入该类；内容符合某个小类说明时，"
+                + "输出该小类所属大类的 propertyId；无法确定归属时留待人工。"
+                + "同一原文可关联多个大类（合法共享），允许目录留空。"
+                + "仅返回 schemaVersion、requestId、decisions，禁止解释文字。");
         requireOutboundLimits(wire);
         ObjectNode aiResponse;
         try
@@ -239,21 +258,68 @@ public class CmpAiFillService
                     d.path("reasonCode").asText(null)));
         }
 
+        // V1.1 §4.2 / AC06：**同名大类必须直接归入**，不能只写在提示词里。
+        // 服务端按"章节标题 == 大类名称（规范化后）"做确定性校验：
+        //   - 同名命中的大类强制生成 MATCHED 草稿（即使 AI 没给或给了 MANUAL）；
+        //   - AI 把该章节给了别的大类 → 该条按 SAME_NAME_MISMATCH 转人工，绝不落草稿。
+        SameNameAdjustment sameName = applySameNameRule(sections, decisions);
+        decisions = sameName.decisions;
+
+        // AC06 第二层：**子树展开也必须遵守同名归类**。
+        // AI 选中的父章节会展开到后代；若后代里有“同名归入其它大类”的章节，
+        // 必须从错误大类的来源中剔除（含其后代），否则展开会绕过同名规则。
+        // 剔除后的来源改成“明确章节列表 + includeDescendants=false”，
+        // 这样后续保存不会再把被剔除的后代重新展开回来。
+        Map<String, List<String>> children = new LinkedHashMap<>();
+        for (JsonNode section : sections)
+        {
+            String parent = section.path("parentId").asText(null);
+            children.computeIfAbsent(parent == null ? "" : parent, k -> new ArrayList<>())
+                    .add(section.path("sectionId").asText());
+        }
+        List<CmpAiFillMerge.Decision> prunedDecisions = new ArrayList<>();
+        Map<String, List<String>> aiBlockMap = new LinkedHashMap<>();
+        Set<String> prunedTargets = new LinkedHashSet<>(sameName.prunedTargets);
+        for (CmpAiFillMerge.Decision d : decisions)
+        {
+            if (!CmpAiFillMerge.DECISION_MATCHED.equals(d.decision) || d.sectionIds == null)
+            {
+                prunedDecisions.add(d);
+                continue;
+            }
+            PrunedDecision pruned = pruneDecisionSources(d.propertyId, d.sectionIds,
+                    sectionById, children, blockMap, sameName.hitGroupBySection);
+            if (pruned.skipped)
+            {
+                prunedTargets.add(d.propertyId);
+            }
+            if (pruned.sectionIds.isEmpty() && pruned.skipped)
+            {
+                // 父章节的全部内容都属于别的大类 → 明确转人工
+                sameName.forcedManual.put(d.propertyId, "SAME_NAME_MISMATCH");
+            }
+            prunedDecisions.add(new CmpAiFillMerge.Decision(
+                    d.propertyId, d.decision, pruned.sectionIds, d.reasonCode));
+            for (String sid : pruned.sectionIds)
+            {
+                List<String> blocks = pruned.skipped
+                        ? blockMap.getOrDefault(sid, java.util.Collections.<String>emptyList())
+                        : subtreeBlocks(sid, children, blockMap);
+                aiBlockMap.putIfAbsent(sid, blocks);
+            }
+        }
+        decisions = prunedDecisions;
+
         // ---- 保护态与占用（r7：独立失格统一在竞争前）----
+        // V1.1：候选集合 = 9 个大类；AI 输出小类/未知 ID 一律被归并器判未知而拒绝。
         List<String> allProps = new ArrayList<>();
-        for (JsonNode item : catalog.items())
+        for (JsonNode item : catalog.fillTargets())
         {
             allProps.add(item.path("propertyId").asText());
         }
-        Map<String, List<String>> sourceSections = expandAiSources(decisions, sectionById, blockMap);
-        Map<String, List<String>> aiBlockMap = new LinkedHashMap<>();
-        sourceSections.forEach((sid, ids) -> {
-            Set<String> blocks = new LinkedHashSet<>();
-            ids.forEach(id -> blocks.addAll(blockMap.get(id)));
-            aiBlockMap.put(sid, new ArrayList<>(blocks));
-        });
         CmpAiFillMerge.Outcome outcome = CmpAiFillMerge.merge(
-                decisions, prior, occupiedByBlock.keySet(), aiBlockMap, allProps, knownSections);
+                decisions, prior, occupiedByBlock.keySet(), aiBlockMap, allProps, knownSections,
+                true, sameName.forcedManual);
 
         // ---- 响应组装 ----
         AiFillPreviewResponse response = new AiFillPreviewResponse();
@@ -261,7 +327,8 @@ public class CmpAiFillService
         response.setCatalogVersion(CmpRequirementCatalog.CATALOG_VERSION);
         response.setResultIdentity(identity);
         response.setEntries(buildEntries(outcome, prior, request.getManualDrafts(),
-            sourceSections, sectionById, catalog, decisions, occupiedByBlock));
+            sectionById, catalog, decisions, occupiedByBlock,
+            sameName.forcedTargets, prunedTargets));
         response.setSummary(outcome.counts);
         response.setRejections(toRejectionMaps(outcome.rejections));
         response.setSourceTree(sourceTree);
@@ -271,47 +338,288 @@ public class CmpAiFillService
         return response;
     }
 
-    /** 只展开 AI 选中的章节，保留有实块的章节供现有预览/保存接口取值。 */
-    private static Map<String, List<String>> expandAiSources(
-            List<CmpAiFillMerge.Decision> decisions, Map<String, JsonNode> sections,
-            Map<String, List<String>> directBlocks)
+    /**
+     * 同名大类的服务端确定性校验（V1.1 §4.2 / AC06）。
+     *
+     * <p>规则：原文章节标题与某个大类名称**明确同名**时，直接归入该大类。
+     * 比较前做规范化（去掉编号、空格、标点，字母统一小写），避免“A.8 次级供应商构型管理”
+     * 与“A.8次级供应商构型管理”“次级供应商构型管理”这类展示差异造成漏判。</p>
+     *
+     * <p>输出三类调整：</p>
+     * <ol>
+     *   <li>{@code forcedTargets}：命中同名的大类 → 强制 MATCHED（AI 未给/给 MANUAL 也覆盖）；</li>
+     *   <li>{@code forcedManual}：AI 把同名章节给了其它大类 → 该大类按
+     *       {@code SAME_NAME_MISMATCH} 转人工（不生成错误草稿）；</li>
+     *   <li>同一条决定里与同名命中的章节会被移出（其余章节保留）。</li>
+     * </ol>
+     *
+     * <p>不做猜测：规范化后同名的大类不唯一（歧义）或章节标题为空时不强制，仍按 AI/人工处理。</p>
+     */
+    private SameNameAdjustment applySameNameRule(List<JsonNode> sections,
+                                                 List<CmpAiFillMerge.Decision> decisions)
     {
-        Map<String, List<String>> children = new LinkedHashMap<>();
-        sections.forEach((id, section) -> children.computeIfAbsent(
-                section.path("parentId").asText(null), key -> new ArrayList<>()).add(id));
-        Map<String, List<String>> expanded = new LinkedHashMap<>();
-        for (CmpAiFillMerge.Decision decision : decisions)
+        Map<String, String> groupByNormalizedLabel = new LinkedHashMap<>();
+        Set<String> ambiguousLabels = new LinkedHashSet<>();
+        for (JsonNode group : catalog.groups())
         {
-            if (!CmpAiFillMerge.DECISION_MATCHED.equals(decision.decision) || decision.sectionIds == null)
+            String normalized = normalizeSameName(group.path("labelZh").asText(""));
+            if (normalized.isEmpty())
             {
                 continue;
             }
-            for (String root : decision.sectionIds)
+            String previous = groupByNormalizedLabel.put(normalized, group.path("groupId").asText());
+            if (previous != null)
             {
-                if (!sections.containsKey(root) || expanded.containsKey(root))
+                ambiguousLabels.add(normalized);      // 两个大类同名：不强制，免得猜错
+            }
+        }
+        for (String ambiguous : ambiguousLabels)
+        {
+            groupByNormalizedLabel.remove(ambiguous);
+        }
+
+        // sectionId → 命中大类（仅“明确同名”）
+        Map<String, String> hitGroupBySection = new LinkedHashMap<>();
+        for (JsonNode section : sections)
+        {
+            String sectionId = section.path("sectionId").asText(null);
+            String normalized = normalizeSameName(section.path("title").asText(""));
+            if (sectionId == null || sectionId.isEmpty() || normalized.isEmpty())
+            {
+                continue;
+            }
+            String groupId = groupByNormalizedLabel.get(normalized);
+            if (groupId != null)
+            {
+                hitGroupBySection.put(sectionId, groupId);
+            }
+        }
+        if (hitGroupBySection.isEmpty())
+        {
+            return new SameNameAdjustment(decisions, new LinkedHashSet<String>(),
+                    new LinkedHashMap<String, String>(), hitGroupBySection);
+        }
+
+        // 同一大类是否被 AI 重复决定：重复属于畸形输出，交由归并器判 DUPLICATE，不强制
+        Map<String, Integer> decisionCount = new LinkedHashMap<>();
+        for (CmpAiFillMerge.Decision d : decisions)
+        {
+            String pid = d.propertyId;
+            Integer n = decisionCount.get(pid);
+            decisionCount.put(pid, n == null ? 1 : n + 1);
+        }
+
+        Map<String, LinkedHashSet<String>> forcedSectionsByGroup = new LinkedHashMap<>();
+        for (Map.Entry<String, String> hit : hitGroupBySection.entrySet())
+        {
+            String groupId = hit.getValue();
+            if (decisionCount.getOrDefault(groupId, 0) > 1)
+            {
+                continue;       // 重复决定：不覆盖畸形输入
+            }
+            forcedSectionsByGroup.computeIfAbsent(groupId, k -> new LinkedHashSet<>())
+                    .add(hit.getKey());
+        }
+
+        List<CmpAiFillMerge.Decision> adjusted = new ArrayList<>();
+        Map<String, String> forcedManual = new LinkedHashMap<>();
+        for (CmpAiFillMerge.Decision d : decisions)
+        {
+            String pid = d.propertyId;
+            boolean matched = CmpAiFillMerge.DECISION_MATCHED.equals(d.decision);
+            List<String> kept = new ArrayList<>();
+            if (matched && d.sectionIds != null)
+            {
+                for (String sid : d.sectionIds)
                 {
-                    continue;
-                }
-                List<String> sources = new ArrayList<>();
-                expanded.put(root, sources);
-                Set<String> visited = new LinkedHashSet<>();
-                Deque<String> pending = new ArrayDeque<>();
-                pending.add(root);
-                while (!pending.isEmpty())
-                {
-                    String id = pending.removeFirst();
-                    if (visited.add(id))
+                    String hitGroup = hitGroupBySection.get(sid);
+                    if (hitGroup == null || hitGroup.equals(pid))
                     {
-                        if (!directBlocks.get(id).isEmpty())
-                        {
-                            sources.add(id);
-                        }
-                        pending.addAll(children.getOrDefault(id, java.util.Collections.emptyList()));
+                        kept.add(sid);      // 未被同名规则命中，或本来就归给正确大类
                     }
                 }
             }
+            LinkedHashSet<String> forced = forcedSectionsByGroup.get(pid);
+            if (forced != null)
+            {
+                // 同名命中优先：AI 给 MANUAL_REQUIRED 也要覆盖为 MATCHED（“直接归入”）
+                for (String sid : forced)
+                {
+                    if (!kept.contains(sid))
+                    {
+                        kept.add(sid);
+                    }
+                }
+                adjusted.add(new CmpAiFillMerge.Decision(
+                        pid, CmpAiFillMerge.DECISION_MATCHED, kept, "CLEAR_TITLE_MATCH"));
+                continue;
+            }
+            if (matched && d.sectionIds != null && kept.isEmpty() && !d.sectionIds.isEmpty())
+            {
+                // AI 把（全部）同名章节给了错误大类 → 明确定性为同名冲突，转人工
+                forcedManual.put(pid, "SAME_NAME_MISMATCH");
+                adjusted.add(new CmpAiFillMerge.Decision(pid, d.decision, kept, d.reasonCode));
+                continue;
+            }
+            adjusted.add(matched && d.sectionIds != null
+                    ? new CmpAiFillMerge.Decision(pid, d.decision, kept, d.reasonCode)
+                    : d);
         }
-        return expanded;
+
+        // AI 完全没给命中大类任何决定 → 补一条 MATCHED，确保“直接归入”
+        Set<String> present = new LinkedHashSet<>();
+        for (CmpAiFillMerge.Decision d : adjusted)
+        {
+            present.add(d.propertyId);
+        }
+        for (Map.Entry<String, LinkedHashSet<String>> e : forcedSectionsByGroup.entrySet())
+        {
+            if (!present.contains(e.getKey()))
+            {
+                adjusted.add(new CmpAiFillMerge.Decision(
+                        e.getKey(), CmpAiFillMerge.DECISION_MATCHED,
+                        new ArrayList<>(e.getValue()), "CLEAR_TITLE_MATCH"));
+            }
+        }
+
+        return new SameNameAdjustment(adjusted,
+                new LinkedHashSet<>(forcedSectionsByGroup.keySet()), forcedManual,
+                hitGroupBySection);
+    }
+
+    /**
+     * 同名比较的规范化：去掉编号前缀、空白与所有标点/符号，字母小写。
+     * 例：{@code "A.8 次级供应商构型管理"} / {@code "A.8次级供应商构型管理"} /
+     * {@code "次级供应商构型管理"} → {@code "次级供应商构型管理"}。
+     */
+    static String normalizeSameName(String raw)
+    {
+        if (raw == null)
+        {
+            return "";
+        }
+        String compact = raw.replaceAll("[^\\p{L}\\p{N}]+", "");
+        // 去掉开头的编号：8 / A8 / A.8 / 8.1 / 附录A8
+        compact = compact.replaceAll("^(?:附录)?(?:[A-Za-z])?[0-9]+", "");
+        return compact.toLowerCase(java.util.Locale.ROOT);
+    }
+
+    /** 同名规则调整结果。 */
+    private static final class SameNameAdjustment
+    {
+        final List<CmpAiFillMerge.Decision> decisions;
+        /** 被同名规则命中并强制生成草稿的大类。 */
+        final Set<String> forcedTargets;
+        /** AI 误归给其它大类的目标 → 明确原因（SAME_NAME_MISMATCH）。 */
+        final Map<String, String> forcedManual;
+        /** sectionId → 同名命中的大类（含后代章节；用于子树展开时剔除）。 */
+        final Map<String, String> hitGroupBySection;
+        /** 因同名章节被从来源中剔除（需要 includeDescendants=false 保存）的大类。 */
+        final Set<String> prunedTargets = new LinkedHashSet<>();
+
+        SameNameAdjustment(List<CmpAiFillMerge.Decision> decisions, Set<String> forcedTargets,
+                           Map<String, String> forcedManual,
+                           Map<String, String> hitGroupBySection)
+        {
+            this.decisions = decisions;
+            this.forcedTargets = forcedTargets;
+            this.forcedManual = forcedManual;
+            this.hitGroupBySection = hitGroupBySection;
+        }
+    }
+
+    /** 子树展开时按同名规则裁剪后的来源。 */
+    private static final class PrunedDecision
+    {
+        final List<String> sectionIds;
+        /** 是否因同名命中剔除了某些后代（true 时保存必须 includeDescendants=false）。 */
+        final boolean skipped;
+
+        PrunedDecision(List<String> sectionIds, boolean skipped)
+        {
+            this.sectionIds = sectionIds;
+            this.skipped = skipped;
+        }
+    }
+
+    /**
+     * 按同名规则裁剪一个 AI 决定的来源子树。
+     *
+     * <p>遍历 AI 选中的每个根及其后代：遇到“同名归入其它大类”的章节时，
+     * 连同其整棵子树一起跳过；其余有实块的章节按先序保留。
+     * 这样后续保存（sectionIds + includeDescendants=false）不会把被剔除的后代重新展开回来。</p>
+     *
+     * <p>未知章节原样保留（交给归并器报 UNKNOWN_SECTION）；整棵子树确实没有实块时保留根，
+     * 交给归并器报 EMPTY_SECTION，而不是悄悄变成空来源。</p>
+     */
+    private static PrunedDecision pruneDecisionSources(
+            String targetGroup, List<String> roots, Map<String, JsonNode> sectionById,
+            Map<String, List<String>> children, Map<String, List<String>> directBlocks,
+            Map<String, String> hitGroupBySection)
+    {
+        LinkedHashSet<String> kept = new LinkedHashSet<>();
+        boolean anySkipped = false;
+        for (String root : roots)
+        {
+            if (!sectionById.containsKey(root))
+            {
+                kept.add(root);         // 未知章节：保留给归并器判 UNKNOWN_SECTION
+                continue;
+            }
+            boolean skippedInRoot = false;
+            boolean blocksInRoot = false;
+            Set<String> visited = new LinkedHashSet<>();
+            Deque<String> pending = new ArrayDeque<>();
+            pending.add(root);
+            while (!pending.isEmpty())
+            {
+                String id = pending.removeFirst();
+                if (!visited.add(id))
+                {
+                    continue;
+                }
+                String hitGroup = hitGroupBySection.get(id);
+                if (hitGroup != null && !hitGroup.equals(targetGroup))
+                {
+                    // 同名归入其它大类：整棵子树都不属于本目标
+                    skippedInRoot = true;
+                    anySkipped = true;
+                    continue;
+                }
+                if (!directBlocks.getOrDefault(id, java.util.Collections.<String>emptyList()).isEmpty())
+                {
+                    kept.add(id);
+                    blocksInRoot = true;
+                }
+                pending.addAll(children.getOrDefault(id, java.util.Collections.<String>emptyList()));
+            }
+            if (!blocksInRoot && !skippedInRoot)
+            {
+                kept.add(root);         // 空章节：保留根，归并器报 EMPTY_SECTION
+            }
+        }
+        return new PrunedDecision(new ArrayList<>(kept), anySkipped);
+    }
+
+    /** 子树块并集（未裁剪的根沿用此前的“父章节含后代内容”语义）。 */
+    private static List<String> subtreeBlocks(String root, Map<String, List<String>> children,
+                                              Map<String, List<String>> directBlocks)
+    {
+        LinkedHashSet<String> blocks = new LinkedHashSet<>();
+        Set<String> visited = new LinkedHashSet<>();
+        Deque<String> pending = new ArrayDeque<>();
+        pending.add(root);
+        while (!pending.isEmpty())
+        {
+            String id = pending.removeFirst();
+            if (!visited.add(id))
+            {
+                continue;
+            }
+            blocks.addAll(directBlocks.getOrDefault(id, java.util.Collections.<String>emptyList()));
+            pending.addAll(children.getOrDefault(id, java.util.Collections.<String>emptyList()));
+        }
+        return new ArrayList<>(blocks);
     }
 
     private ResultIdentity identityOf(CmpResultService.VerifiedResult verified)
@@ -432,7 +740,11 @@ public class CmpAiFillService
         return roots;
     }
 
-    /** 目标树：分组节点 groupId/number/title/children，叶节点 propertyId/title（无 number）。 */
+    /**
+     * 目标树：分组节点 = **唯一候选目标**（groupId/propertyId/targetKind=GROUP）；
+     * 叶节点只带 {@code title}（小类归类说明），<b>不带 propertyId</b>——
+     * AI 只能输出大类 ID，小类 ID 会因不在候选集而被归并器拒绝（V1.1 §4.2）。
+     */
     private ArrayNode buildFormalTree()
     {
         Map<String, ArrayNode> childrenByGroup = new LinkedHashMap<>();
@@ -443,6 +755,8 @@ public class CmpAiFillService
             node.put("groupId", g.path("groupId").asText());
             node.put("number", g.path("sourceCode").asText());
             node.put("title", g.path("labelZh").asText());
+            node.put("propertyId", g.path("groupId").asText());
+            node.put("targetKind", CmpRequirementCatalog.TARGET_KIND_GROUP);
             ArrayNode children = node.putArray("children");
             childrenByGroup.put(node.path("groupId").asText(), children);
             formalTree.add(node);
@@ -455,8 +769,9 @@ public class CmpAiFillService
                 continue;
             }
             ObjectNode leaf = mapper.createObjectNode();
-            leaf.put("propertyId", item.path("propertyId").asText());
+            // 仅说明：小类标题用于判断"内容符合哪个小类"，输出时归属其父大类
             leaf.put("title", item.path("labelZh").asText());
+            leaf.put("classificationOnly", true);
             children.add(leaf);
         }
         return formalTree;
@@ -484,24 +799,35 @@ public class CmpAiFillService
         // r11：**只读一次**保存记录，条目级保护与块占用都出自这同一份快照——
         // 两次查询之间若有新保存，会导致保护态与占用口径不一致（复核 P1）。
         List<CmpPropertyValue> rows = propertyValueMapper.selectVersionsByDocumentId(documentId);
-
-        // (a) 条目级保护：任意身份的 v2 正式值
+        // V1.1 §3.2：旧小类值属历史回查，**不占**大类当前覆盖与占用，也不保护 AI 草稿；
+        // 因此保护态与占用都只看可写大类（GROUP）的行。
+        List<CmpPropertyValue> groupRows = new ArrayList<>();
         for (CmpPropertyValue row : rows)
         {
-            String json = row.getValueJson();
-            if (json == null || !json.contains("\"cmp-property-value-2\""))
+            if (catalog.isWritableFillTarget(row.getPropertyId()))
+            {
+                groupRows.add(row);
+            }
+        }
+
+        // (a) 条目级保护：任意身份的大类正式值
+        for (CmpPropertyValue row : groupRows)
+        {
+            // FW04：判定单源——v2（旧 B2）与 v3（工作台）都算"已有正式保存"，
+            // 否则工作台保存过的目标会重新获得 AI 草稿（保护失效）。
+            if (!CmpValueSchemas.isStructured(row.getValueJson()))
             {
                 continue;
             }
             String pid = row.getPropertyId();
-            if (catalog.contains(pid))
+            if (catalog.isWritableFillTarget(pid))
             {
                 prior.put(pid, CmpAiFillMerge.STATE_SAVED);
             }
         }
 
         // (b) 权威块占用（当前结果身份；损坏行/截断 → 不可核验 → 整次失败）
-        CmpRequirementUsageService.Usage usage = usageService.computeUsage(rows, identity);
+        CmpRequirementUsageService.Usage usage = usageService.computeUsage(groupRows, identity);
         if (!usage.isUsableForWrite())
         {
             log.info("CMP AI 填充占用不可核验 document={} detail={}",
@@ -530,10 +856,11 @@ public class CmpAiFillService
                     }
                 }
                 // r10：目录外条目的人工草稿直接拒绝——既不进入保护态，也绝不占用真实块
-                if (!catalog.contains(pid))
+                // V1.1：人工草稿同样只能引用可写大类（小类不是目标）
+                if (!catalog.isWritableFillTarget(pid))
                 {
                     throw CmpException.badRequest("INVALID_REQUEST",
-                            "人工草稿引用了不属于正式目录的条目 " + pid);
+                            "人工草稿引用了非写入目标（小类或目录外） " + pid);
                 }
                 // r12：正式保存优先**同时作用于状态与占用**——同一条目已有正式值时，
                 // 该草稿被正式保存取代：状态保持 SAVED，其旧引用**不得占用任何块**。
@@ -561,10 +888,10 @@ public class CmpAiFillService
     /** 逐条目响应：四态 + 来源章节回查字段 + 分层原因（AI 推断 / CMP 查证分层）。 */
     private static List<AiFillEntry> buildEntries(
             CmpAiFillMerge.Outcome outcome, Map<String, String> prior,
-            Map<String, List<String>> manualDrafts, Map<String, List<String>> sourceSections,
-            Map<String, JsonNode> sectionById,
+            Map<String, List<String>> manualDrafts, Map<String, JsonNode> sectionById,
             CmpRequirementCatalog catalog, List<CmpAiFillMerge.Decision> decisions,
-            Map<String, Set<String>> occupiedByBlock)
+            Map<String, Set<String>> occupiedByBlock, Set<String> sameNameForced,
+            Set<String> prunedTargets)
     {
         Map<String, CmpAiFillMerge.Rejection> rejectionByPid = new LinkedHashMap<>();
         for (CmpAiFillMerge.Rejection r : outcome.rejections)
@@ -582,9 +909,8 @@ public class CmpAiFillService
             if (CmpAiFillMerge.DECISION_MATCHED.equals(d.decision)
                     && CmpAiFillMerge.STATE_AI_FILLED.equals(outcome.finalStates.get(d.propertyId)))
             {
-                Set<String> sources = new LinkedHashSet<>();
-                d.sectionIds.forEach(sid -> sources.addAll(sourceSections.get(sid)));
-                aiSectionsByPid.put(d.propertyId, new ArrayList<>(sources));
+                // 来源章节已在子树裁剪阶段确定（父章节展开 + 同名后代剔除）
+                aiSectionsByPid.put(d.propertyId, new ArrayList<>(new LinkedHashSet<>(d.sectionIds)));
             }
             if (CmpAiFillMerge.DECISION_MANUAL.equals(d.decision)
                     && !aiReasonByPid.containsKey(d.propertyId))
@@ -598,10 +924,11 @@ public class CmpAiFillService
 
         Map<String, String> groupByPid = new LinkedHashMap<>();
         Map<String, String> titleByPid = new LinkedHashMap<>();
-        for (JsonNode item : catalog.items())
+        // V1.1：条目集合 = 9 个大类（大类自身 groupId 即其归属）
+        for (JsonNode item : catalog.fillTargets())
         {
             String pid = item.path("propertyId").asText();
-            groupByPid.put(pid, item.path("groupId").asText());
+            groupByPid.put(pid, item.path("groupId").asText(pid));
             titleByPid.put(pid, item.path("labelZh").asText());
         }
 
@@ -625,8 +952,12 @@ public class CmpAiFillService
             if (CmpAiFillMerge.STATE_AI_FILLED.equals(state))
             {
                 fillSourceRefs(entry, aiSectionsByPid.get(pid), sectionById);
-                entry.setReasonCode("CLEAR_TITLE_MATCH");
-                entry.setReasonLayer("AI_INFERENCE");
+                // 同名命中是服务端确定性校验（不是 AI 推断）：标明来源层级与原因
+                boolean sameName = sameNameForced.contains(pid);
+                entry.setReasonCode(sameName ? "SAME_NAME_MATCH" : "CLEAR_TITLE_MATCH");
+                entry.setReasonLayer(sameName ? "CMP_VERIFIED" : "AI_INFERENCE");
+                // 同名后代被剔除时来源已是精确章节列表：保存不得再展开后代
+                entry.setIncludeDescendants(!prunedTargets.contains(pid));
             }
             else if (CmpAiFillMerge.STATE_MANUAL_DRAFT.equals(state))
             {

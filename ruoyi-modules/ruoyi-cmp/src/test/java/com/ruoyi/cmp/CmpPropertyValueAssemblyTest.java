@@ -1,6 +1,5 @@
 package com.ruoyi.cmp;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.ruoyi.cmp.config.CmpProperties;
 import com.ruoyi.cmp.domain.CmpParseJob;
@@ -8,7 +7,6 @@ import com.ruoyi.cmp.dto.PropertyValueRequest;
 import com.ruoyi.cmp.fakes.FakeCmpDocumentMapper;
 import com.ruoyi.cmp.fakes.FakeCmpParseJobMapper;
 import com.ruoyi.cmp.fakes.FakeCmpPropertyValueMapper;
-import com.ruoyi.cmp.fakes.FakeObjectStorage;
 import com.ruoyi.cmp.fakes.Fixtures;
 import com.ruoyi.cmp.service.CmpException;
 import com.ruoyi.cmp.service.CmpPropertyValueService;
@@ -16,15 +14,25 @@ import com.ruoyi.cmp.service.CmpResultService;
 import com.ruoyi.cmp.util.CmpIds;
 import junit.framework.TestCase;
 
-import java.util.Arrays;
-import java.util.Collections;
-import java.util.List;
-
 /**
- * §6.2 属性装配：父子选择 / 去重 / 排序 / text 原样 / table rows / image 受控引用
+ * V1.1 §4.4：旧逐条装配入口（{@code preview}）已停止服务，只保留受控拒绝。
+ *
+ * <p>原先"父子选择 / 去重 / 排序 / text 原样 / table rows / image 受控引用"等装配用例
+ * 依赖旧逐条入口写入语义，V1.1 起该语义不再对外可用，故逐条转为**拒绝矩阵**用例：
+ * 每个用例验证一种拒绝维度（错误码差异、校验先后顺序、未触碰存储/未落行），
+ * 避免留下断言完全相同的重复用例。</p>
+ *
+ * @author ruoyi
  */
 public class CmpPropertyValueAssemblyTest extends TestCase
 {
+    /** 目录内合法大类：可写目标，但旧逐条入口仍只读。 */
+    private static final String GROUP_ID = "CMP-G01";
+    /** 未在 FakeCmpDocumentMapper 注册的文档。 */
+    private static final String UNREGISTERED_DOCUMENT_ID = "cmp-mvp-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+
+    private CountingObjectStorage storage;
+    private FakeCmpPropertyValueMapper valueMapper;
     private CmpPropertyValueService service;
     private String manifestSha;
 
@@ -33,7 +41,9 @@ public class CmpPropertyValueAssemblyTest extends TestCase
     {
         FakeCmpDocumentMapper documentMapper = new FakeCmpDocumentMapper();
         FakeCmpParseJobMapper parseJobMapper = new FakeCmpParseJobMapper();
-        FakeObjectStorage storage = new FakeObjectStorage();
+        // 计数版存储：拒绝用例断言"旧逐条入口一次都没碰 manifest/structure/资产"
+        storage = new CountingObjectStorage();
+        valueMapper = new FakeCmpPropertyValueMapper();
 
         // 配套 manifest / structure 入库 + SUCCEEDED 任务
         byte[] structureBytes = Fixtures.structureBytes();
@@ -50,142 +60,109 @@ public class CmpPropertyValueAssemblyTest extends TestCase
         documentMapper.insert(Fixtures.storedDocument());
 
         CmpResultService resultService = new CmpResultService(parseJobMapper, storage, new CmpProperties());
-        service = new CmpPropertyValueService(documentMapper, parseJobMapper,
-                new FakeCmpPropertyValueMapper(), resultService);
+        service = new CmpPropertyValueService(documentMapper, parseJobMapper, valueMapper, resultService);
     }
 
-    private PropertyValueRequest request(List<String> sectionIds, boolean includeDescendants)
+    private PropertyValueRequest request(String propertyId, String... sectionIds)
     {
         PropertyValueRequest request = new PropertyValueRequest();
-        // TASK-CMP-ITEMS-01：对象 = 文档，条目 = 目录内正式 ID，并携带结果身份
-        request.setPropertyId(Fixtures.REQUIREMENT_ID);
+        request.setPropertyId(propertyId);
         request.setBusinessObjectId(Fixtures.DOCUMENT_ID);
         request.setResultIdentity(Fixtures.resultIdentity(manifestSha));
-        request.setSectionIds(sectionIds);
-        request.setIncludeDescendants(includeDescendants);
+        request.setSectionIds(java.util.Arrays.asList(sectionIds));
+        request.setIncludeDescendants(true);
         return request;
     }
 
-    public void testParentChildSelectionAndDedupeAndOrder() throws Exception
-    {
-        ObjectNode preview = service.preview(Fixtures.DOCUMENT_ID, request(Collections.singletonList("S1"), true));
-
-        assertEquals(Fixtures.REQUIREMENT_ID, preview.path("propertyId").asText());
-        assertEquals(Fixtures.DOCUMENT_ID, preview.path("businessObjectId").asText());
-        JsonNode resolved = preview.path("value").path("selection").path("resolvedSectionIds");
-        assertEquals("S1 展开后代 S2/S3", 3, resolved.size());
-
-        JsonNode items = preview.path("value").path("items");
-        assertEquals("B2 跨章节重复须去重", 4, items.size());
-        assertEquals(4, preview.path("itemCount").asInt());
-
-        // 按 order 升序
-        int last = -1;
-        for (JsonNode item : items)
-        {
-            int order = item.path("order").asInt();
-            assertTrue("order 升序", order > last);
-            last = order;
-        }
-        // 每项带来源
-        JsonNode first = items.get(0);
-        assertEquals("B1", first.path("blockId").asText());
-        assertEquals("S1", first.path("sectionId").asText());
-        assertEquals(1, first.path("page").asInt());
-        assertTrue("bbox 保留", first.has("bbox"));
-    }
-
-    public void testTextVerbatim() throws Exception
-    {
-        ObjectNode preview = service.preview(Fixtures.DOCUMENT_ID, request(Collections.singletonList("S2"), false));
-        JsonNode items = preview.path("value").path("items");
-        assertEquals(2, items.size());
-        // B3 文本含特殊字符，须逐字保留（不改写、不转义、不 trim）
-        JsonNode textItem = items.get(1);
-        assertEquals("text", textItem.path("type").asText());
-        assertEquals("子章节 文本 & <特殊> \"字符\"", textItem.path("text").asText());
-    }
-
-    public void testTableRowsKeptAndImageControlledRef() throws Exception
-    {
-        // S1 无后代：B1 text + B2 table
-        ObjectNode preview = service.preview(Fixtures.DOCUMENT_ID, request(Collections.singletonList("S1"), false));
-        JsonNode items = preview.path("value").path("items");
-        assertEquals(2, items.size());
-
-        JsonNode table = items.get(1);
-        assertEquals("table", table.path("type").asText());
-        assertEquals("SUCCESS", table.path("extractionStatus").asText());
-        assertEquals("A1", table.path("rows").get(0).get(0).asText());
-        assertEquals("B1", table.path("rows").get(0).get(1).asText());
-
-        // S3：image 只保留 assetId 与受控引用
-        ObjectNode previewS3 = service.preview(Fixtures.DOCUMENT_ID, request(Collections.singletonList("S3"), false));
-        JsonNode image = previewS3.path("value").path("items").get(0);
-        assertEquals("image", image.path("type").asText());
-        assertEquals("IM1", image.path("assetId").asText());
-        JsonNode asset = image.path("asset");
-        assertEquals(3, asset.path("page").asInt());
-        assertEquals("embedded_image", asset.path("type").asText());
-        assertEquals("SUCCESS", asset.path("extractionStatus").asText());
-        assertFalse("受控引用不得携带 objectKey", asset.has("objectKey"));
-    }
-
-    public void testWarningsCarriedForResolvedSections() throws Exception
-    {
-        ObjectNode preview = service.preview(Fixtures.DOCUMENT_ID, request(Collections.singletonList("S1"), true));
-        JsonNode warnings = preview.path("value").path("warnings");
-        assertEquals(1, warnings.size());
-        assertEquals("TABLE_PARTIAL", warnings.get(0).path("code").asText());
-        assertEquals("S2", warnings.get(0).path("sectionId").asText());
-    }
-
-    public void testUnknownSectionUnprocessable() throws Exception
+    private CmpException previewRejected(String label, PropertyValueRequest request)
     {
         try
         {
-            service.preview(Fixtures.DOCUMENT_ID, request(Collections.singletonList("S9"), false));
-            fail("未知章节须 422");
+            service.preview(Fixtures.DOCUMENT_ID, request);
+            fail(label + " 必须被拒绝");
+        }
+        catch (CmpException expected)
+        {
+            assertEquals(label + " 不得读取任何对象存储", 0, storage.getCalls());
+            assertEquals(label + " 不得写入任何行", 0, valueMapper.count());
+            return expected;
+        }
+        throw new AssertionError("不可达");
+    }
+
+    /** 小类目标：422 FILL_TARGET_NOT_GROUP，消息点名具体小类。 */
+    public void testLeafTargetRejectedAsNotGroup()
+    {
+        CmpException rejected = previewRejected("小类目标",
+                request(Fixtures.REQUIREMENT_ID, "S1"));
+        assertEquals(422, rejected.getHttpStatus());
+        assertEquals("FILL_TARGET_NOT_GROUP", rejected.getErrorCode());
+        assertTrue("消息须点名被拒小类", rejected.getMessage().contains(Fixtures.REQUIREMENT_ID));
+    }
+
+    /** 大类目标：422 LEGACY_ENTRY_READ_ONLY，消息须指路到新的填充工作台。 */
+    public void testGroupTargetRejectedAsLegacyReadOnly()
+    {
+        CmpException rejected = previewRejected("大类目标", request(GROUP_ID, "S1"));
+        assertEquals(422, rejected.getHttpStatus());
+        assertEquals("LEGACY_ENTRY_READ_ONLY", rejected.getErrorCode());
+        assertTrue("消息须指路到填充工作台", rejected.getMessage().contains("工作台"));
+    }
+
+    /** 形似大类但不存在的 ID：REQUIREMENT_UNKNOWN，不得误报为小类拒绝。 */
+    public void testUnknownGroupShapedTargetRejectedAsUnknown()
+    {
+        CmpException rejected = previewRejected("未知大类", request("CMP-G99", "S1"));
+        assertEquals(422, rejected.getHttpStatus());
+        assertEquals("REQUIREMENT_UNKNOWN", rejected.getErrorCode());
+        assertTrue("消息须点名未知目标", rejected.getMessage().contains("CMP-G99"));
+    }
+
+    /** propertyId 缺失先于章节解析：即使章节非法也返回 400 MISSING_PROPERTY_ID。 */
+    public void testMissingPropertyIdRejectedBeforeSectionResolution()
+    {
+        CmpException rejected = previewRejected("缺 propertyId",
+                request(null, "S9"));
+        assertEquals(400, rejected.getHttpStatus());
+        assertEquals("MISSING_PROPERTY_ID", rejected.getErrorCode());
+    }
+
+    /** 请求体整体缺失：400 INVALID_REQUEST（与缺字段区分）。 */
+    public void testInvalidRequestBodyRejected()
+    {
+        CmpException rejected = previewRejected("缺请求体", null);
+        assertEquals(400, rejected.getHttpStatus());
+        assertEquals("INVALID_REQUEST", rejected.getErrorCode());
+    }
+
+    /** 只读拒绝先于文档存在性校验：未知文档同样返回 422，而不是 404 DOCUMENT_NOT_FOUND。 */
+    public void testRejectionPrecedesDocumentLookup()
+    {
+        try
+        {
+            service.preview(UNREGISTERED_DOCUMENT_ID, request(Fixtures.REQUIREMENT_ID, "S1"));
+            fail("旧入口必须拒绝");
         }
         catch (CmpException expected)
         {
             assertEquals(422, expected.getHttpStatus());
-            assertEquals("UNKNOWN_SECTION", expected.getErrorCode());
+            assertEquals("FILL_TARGET_NOT_GROUP", expected.getErrorCode());
+            assertEquals("不得读取任何对象存储", 0, storage.getCalls());
         }
     }
 
-    public void testMissingPropertyBadRequest() throws Exception
+    /**
+     * 只读拒绝先于章节解析：章节合法与否都不影响拒绝结果，也不会出现 UNKNOWN_SECTION。
+     */
+    public void testRejectionPrecedesSectionResolution()
     {
-        PropertyValueRequest request = request(Collections.singletonList("S1"), false);
-        request.setPropertyId(null);
-        try
-        {
-            service.preview(Fixtures.DOCUMENT_ID, request);
-            fail("缺 propertyId 须 400");
-        }
-        catch (CmpException expected)
-        {
-            assertEquals(400, expected.getHttpStatus());
-        }
-    }
+        CmpException groupRejected = previewRejected("大类目标 + 未知章节", request(GROUP_ID, "S9"));
+        assertEquals(422, groupRejected.getHttpStatus());
+        assertEquals("LEGACY_ENTRY_READ_ONLY", groupRejected.getErrorCode());
 
-    public void testResultNotReadyConflict() throws Exception
-    {
-        // 已存在但无任务的文档 → 409 RESULT_NOT_READY
-        com.ruoyi.cmp.domain.CmpDocument other = Fixtures.storedDocument();
-        other.setDocumentId("cmp-mvp-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee");
-        other.setSourceObjectKey("cmp-mvp-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee/source.pdf");
-        // 通过 list 路径校验存在性——preview 直接查 documentMapper；此处换用 service 内部校验顺序
-        try
-        {
-            service.preview("cmp-mvp-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
-                    request(Collections.singletonList("S1"), false));
-            fail("文档无可用结果须 404/409");
-        }
-        catch (CmpException expected)
-        {
-            // 文档不存在 → 404（Fake mapper 未注入该文档）
-            assertEquals(404, expected.getHttpStatus());
-        }
+        CmpException leafRejected = previewRejected("小类目标 + 未知章节",
+                request(Fixtures.REQUIREMENT_ID, "S9"));
+        assertEquals(422, leafRejected.getHttpStatus());
+        assertEquals("FILL_TARGET_NOT_GROUP", leafRejected.getErrorCode());
     }
 }

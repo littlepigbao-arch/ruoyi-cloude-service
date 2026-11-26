@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ruoyi.cmp.mapper.CmpFillOperationMapper">
+
+    <resultMap type="com.ruoyi.cmp.domain.CmpFillOperation" id="CmpFillOperationResult">
+        <id     property="operationId"      column="operation_id"/>
+        <result property="documentId"       column="document_id"/>
+        <result property="requestSha256"    column="request_sha256"/>
+        <result property="claimToken"      column="claim_token"/>
+        <result property="state"            column="state"/>
+        <result property="resultJson"       column="result_json"/>
+        <result property="createdAt"        column="created_at"/>
+        <result property="updatedAt"        column="updated_at"/>
+    </resultMap>
+
+    <!-- 幂等占用：主键冲突即返回 0（不抛异常），由服务层判定为重放/并发 -->
+    <insert id="insertIfAbsent" parameterType="com.ruoyi.cmp.domain.CmpFillOperation">
+        insert ignore into cmp_fill_operation
+            (operation_id, document_id, request_sha256, claim_token, state, result_json, created_at, updated_at)
+        values
+            (#{operationId}, #{documentId}, #{requestSha256}, #{claimToken}, #{state}, #{resultJson},
+             #{createdAt}, #{updatedAt})
+    </insert>
+
+    <select id="selectByOperationId" resultMap="CmpFillOperationResult">
+        select operation_id, document_id, request_sha256, claim_token, state, result_json, created_at, updated_at
+        from cmp_fill_operation
+        where operation_id = #{operationId}
+    </select>
+
+    <!-- 条件结算：只允许"本次持有的 RUNNING 登记"转为 DONE；
+         只加 operation_id 条件会让"登记已被删除/被他人重登"的情况下静默影响 0 行，
+         服务端却以为写成功（回执丢失）。调用方必须断言影响行数 == 1。 -->
+    <update id="finish">
+        update cmp_fill_operation
+           set result_json = #{resultJson},
+               state = 'DONE',
+               updated_at = #{updatedAt}
+         where operation_id = #{operationId}
+           and claim_token = #{claimToken}
+           and state = 'RUNNING'
+    </update>
+
+    <!-- 条件撤销本次登记（异常清理）：只删自己持有的那一条；旧请求不得删除他人重登的记录 -->
+    <delete id="deleteIfClaimed">
+        delete from cmp_fill_operation
+         where operation_id = #{operationId}
+           and claim_token = #{claimToken}
+           and state = 'RUNNING'
+    </delete>
+
+    <!-- 条件删除"卡住的 RUNNING"：状态/登记标识/更新时间任一被改写即不删（返回 0），
+         由调用方重新读取后再判定，避免误删已结算或已重新登记的记录。 -->
+    <delete id="deleteIfStaleRunning">
+        delete from cmp_fill_operation
+         where operation_id = #{operationId}
+           and claim_token = #{claimToken}
+           and state = 'RUNNING'
+           and updated_at = #{observedUpdatedAt}
+    </delete>
+
+</mapper>

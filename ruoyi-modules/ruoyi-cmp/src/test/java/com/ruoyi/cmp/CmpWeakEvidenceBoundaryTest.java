@@ -285,14 +285,25 @@ public class CmpWeakEvidenceBoundaryTest extends TestCase
         id.setAttemptNo(1);
         id.setManifestSha256(job.getResultManifestSha256());
         req.setResultIdentity(id);
+        // V1.1：旧逐条入口先按目标校验拒绝写入（小类不是写入目标）
         try
         {
             propertyValueService.save(DOC, req);
-            fail("无关资产损坏时保存必须拒绝（弱证据不得进入保存）");
+            fail("旧逐条入口不得写入");
         }
         catch (CmpException e)
         {
-            assertEquals("保存拒绝原因必须是完整性错误",
+            assertEquals(CmpRequirementCatalog.FILL_TARGET_NOT_GROUP, e.getErrorCode());
+        }
+        // 弱证据门禁仍在权威核验入口生效（工作台写入共用此门禁）
+        try
+        {
+            resultService.requireVerified(DOC);
+            fail("无关资产损坏时核验必须失败");
+        }
+        catch (CmpException e)
+        {
+            assertEquals("核验拒绝原因必须是完整性错误",
                     CmpResultService.INTEGRITY, e.getErrorCode());
         }
     }

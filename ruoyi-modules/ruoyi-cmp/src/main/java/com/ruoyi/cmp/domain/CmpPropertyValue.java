@@ -47,8 +47,30 @@ public class CmpPropertyValue
     /** 同 (business_object_id, property_id) 递增版本号 */
     private Integer versionNo;
 
+    /**
+     * 清除标记（FW04，契约 §5.5）：以**列**为准，不看 JSON 里有无 cleared 键。
+     * 清除行是最新有效值本身（items 为空、不占任何块）；旧行恒为 false。
+     */
+    private Integer cleared;
+
     /** 创建时间 */
     private Date createdAt;
+
+    public Integer getCleared()
+    {
+        return cleared;
+    }
+
+    public void setCleared(Integer cleared)
+    {
+        this.cleared = cleared;
+    }
+
+    /** 便捷判定：是否清除行（列为 1）。 */
+    public boolean isClearedRow()
+    {
+        return cleared != null && cleared.intValue() == 1;
+    }
 
     public Long getId()
     {

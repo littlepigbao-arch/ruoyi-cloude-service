@@ -18,6 +18,11 @@ public class AiFillEntry
     private java.util.List<String> sectionNumbers;
     /** 来源章节物理页（headingPage，人工回查用） */
     private java.util.List<Integer> sectionPages;
+    /**
+     * 来源章节是否包含后代。V1.1 同名归类裁剪后为 false：
+     * 草稿 sectionIds 已是“精确章节列表”，保存时不得再按后代展开（否则会带回被剔除的章节）。
+     */
+    private Boolean includeDescendants;
     /** 原因码：AI 层三码或 CMP 查证层（EMPTY_SECTION/CONTENT_CONFLICT/NO_AI_DECISION） */
     private String reasonCode;
     /** 原因分层：AI_INFERENCE / CMP_VERIFIED */
@@ -123,5 +128,15 @@ public class AiFillEntry
     public void setReasonDetail(String reasonDetail)
     {
         this.reasonDetail = reasonDetail;
+    }
+
+    public Boolean getIncludeDescendants()
+    {
+        return includeDescendants;
+    }
+
+    public void setIncludeDescendants(Boolean includeDescendants)
+    {
+        this.includeDescendants = includeDescendants;
     }
 }

@@ -7,6 +7,7 @@ import com.ruoyi.cmp.domain.CmpPropertyValue;
 import com.ruoyi.cmp.dto.ResultIdentity;
 import com.ruoyi.cmp.mapper.CmpPropertyValueMapper;
 import com.ruoyi.cmp.util.CanonicalJson;
+import com.ruoyi.cmp.util.CmpValueSchemas;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -185,7 +186,7 @@ public class CmpRequirementUsageService
         int scanned = 0;
         for (CmpPropertyValue row : rows)
         {
-            if (!isV2(row))
+            if (!isStructured(row))
             {
                 continue;  // v1 历史只读，不参与占用计算
             }
@@ -263,10 +264,13 @@ public class CmpRequirementUsageService
 
     // ------------------------------------------------------------------ 内部
 
-    private static boolean isV2(CmpPropertyValue row)
+    /**
+     * 是否参与占用统计的正式值（FW04：判定单源 CmpValueSchemas）。
+     * v2（旧 B2）与 v3（工作台）都参与；v1 与无法判定的行不参与。
+     */
+    private static boolean isStructured(CmpPropertyValue row)
     {
-        String json = row.getValueJson();
-        return json != null && json.contains("\"cmp-property-value-2\"");
+        return CmpValueSchemas.isStructured(row.getValueJson());
     }
 
     private static boolean sameIdentity(CmpPropertyValue row, ResultIdentity identity)

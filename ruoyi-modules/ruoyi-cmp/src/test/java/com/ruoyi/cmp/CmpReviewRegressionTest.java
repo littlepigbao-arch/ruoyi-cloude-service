@@ -332,8 +332,13 @@ public class CmpReviewRegressionTest extends TestCase
         }
     }
 
-    /** R2-2：资产字节漂移时**属性预览与保存**都必须被拒绝。 */
-    public void testR2_2DriftedAssetBlocksPropertyPreviewAndSave() throws Exception
+    /**
+     * R2-2（V1.1 适配）：资产字节漂移时**任何写路径**都必须被拒绝。
+     *
+     * <p>旧逐条保存已在入口停止写入（FILL_TARGET_NOT_GROUP），因此完整性门禁改由
+     * 权威核验入口 {@code requireVerified} 断言——工作台批量保存与旧入口共用它。</p>
+     */
+    public void testR2_2DriftedAssetBlocksVerifiedResult() throws Exception
     {
         CmpResultService resultService = verifiedJob();
         storage.seed("cmp-structured", Fixtures.MANIFEST_KEY,
@@ -343,58 +348,41 @@ public class CmpReviewRegressionTest extends TestCase
         drifted[0] = (byte) (drifted[0] ^ 0xFF);       // 同长度、不同字节
         storage.seed("cmp-assets", assetKey(), drifted);
 
+        try
+        {
+            resultService.requireVerified(Fixtures.DOCUMENT_ID);
+            fail("漂移资产不得通过核验（工作台/旧入口均依赖此门禁）");
+        }
+        catch (CmpException expected)
+        {
+            assertEquals(CmpResultService.INTEGRITY, expected.getErrorCode());
+        }
+        // 旧入口即使请求合法大类，也不写入（入口只读）
         com.ruoyi.cmp.fakes.FakeCmpPropertyValueMapper valueMapper =
                 new com.ruoyi.cmp.fakes.FakeCmpPropertyValueMapper();
         CmpPropertyValueService values = new CmpPropertyValueService(
                 documentMapper, parseJobMapper, valueMapper, resultService);
-
         com.ruoyi.cmp.dto.PropertyValueRequest request = new com.ruoyi.cmp.dto.PropertyValueRequest();
-        request.setPropertyId(com.ruoyi.cmp.fakes.Fixtures.REQUIREMENT_ID);
-        request.setBusinessObjectId(com.ruoyi.cmp.fakes.Fixtures.DOCUMENT_ID);
-        request.setResultIdentity(com.ruoyi.cmp.fakes.Fixtures.resultIdentity(
-                CmpIds.sha256Hex(Fixtures.manifestBytes(defaultManifest()))));
+        request.setPropertyId("CMP-G05");
         request.setSectionIds(java.util.Collections.singletonList("S1"));
-        request.setIncludeDescendants(false);
-        try
-        {
-            values.preview(Fixtures.DOCUMENT_ID, request);
-            fail("漂移资产不得进入属性预览");
-        }
-        catch (CmpException expected)
-        {
-            assertEquals(CmpResultService.INTEGRITY, expected.getErrorCode());
-        }
         try
         {
             values.save(Fixtures.DOCUMENT_ID, request);
-            fail("漂移资产不得保存属性");
+            fail("旧逐条入口不得写入");
         }
         catch (CmpException expected)
         {
-            assertEquals(CmpResultService.INTEGRITY, expected.getErrorCode());
+            assertEquals("LEGACY_ENTRY_READ_ONLY", expected.getErrorCode());
         }
         assertEquals("不得落任何 Value 行", 0, valueMapper.count());
     }
 
-    /** R2-2 正例：完整发布下属性预览与保存都应成功。 */
-    public void testR2_2CompletePublicationAllowsPreviewAndSave() throws Exception
+    /** R2-2 正例（V1.1 适配）：完整发布下权威核验通过（写路径的共用前置）。 */
+    public void testR2_2CompletePublicationPassesVerification() throws Exception
     {
         CmpResultService resultService = verifiedJob();
         putPublishedObjects();
-        com.ruoyi.cmp.fakes.FakeCmpPropertyValueMapper valueMapper =
-                new com.ruoyi.cmp.fakes.FakeCmpPropertyValueMapper();
-        CmpPropertyValueService values = new CmpPropertyValueService(
-                documentMapper, parseJobMapper, valueMapper, resultService);
-        com.ruoyi.cmp.dto.PropertyValueRequest request = new com.ruoyi.cmp.dto.PropertyValueRequest();
-        request.setPropertyId(com.ruoyi.cmp.fakes.Fixtures.REQUIREMENT_ID);
-        request.setBusinessObjectId(com.ruoyi.cmp.fakes.Fixtures.DOCUMENT_ID);
-        request.setResultIdentity(com.ruoyi.cmp.fakes.Fixtures.resultIdentity(
-                CmpIds.sha256Hex(Fixtures.manifestBytes(defaultManifest()))));
-        request.setSectionIds(java.util.Collections.singletonList("S1"));
-        request.setIncludeDescendants(false);
-        assertNotNull("完整发布应可预览", values.preview(Fixtures.DOCUMENT_ID, request));
-        assertNotNull("完整发布应可保存", values.save(Fixtures.DOCUMENT_ID, request));
-        assertEquals(1, valueMapper.count());
+        assertNotNull("完整发布应可通过核验", resultService.requireVerified(Fixtures.DOCUMENT_ID));
     }
 
     private String resultServiceJobCmpId()

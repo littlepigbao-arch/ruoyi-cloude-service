@@ -90,6 +90,75 @@ public class CmpController
         this.aiFillService = aiFillService;
     }
 
+    /** 填充工作台只读视图（FW03）；可选依赖，测试可缺省。 */
+    private com.ruoyi.cmp.service.CmpFillWorkspaceService fillWorkspaceService;
+    /** 填充批量保存（FW04）。 */
+    private com.ruoyi.cmp.service.CmpFillSaveService fillSaveService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setFillWorkspaceService(com.ruoyi.cmp.service.CmpFillWorkspaceService service)
+    {
+        this.fillWorkspaceService = service;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setFillSaveService(com.ruoyi.cmp.service.CmpFillSaveService service)
+    {
+        this.fillSaveService = service;
+    }
+
+    // ---------------- 填充工作台（TASK-CMP-FILL-WORKSPACE-07） ----------------
+
+    /**
+     * 整体填充结果（契约 §4）：源树 + 正式树（63 目标）+ 覆盖统计 + 扁平索引。
+     * 只读；不写库、不触对象存储。
+     */
+    @GetMapping("/documents/{documentId}/fill-workspace")
+    public R<?> fillWorkspace(@PathVariable("documentId") String documentId) throws CmpException
+    {
+        if (fillWorkspaceService == null)
+        {
+            throw new CmpException(501, "FILL_WORKSPACE", "填充工作台服务未装配");
+        }
+        return R.ok(fillWorkspaceService.workspace(documentId));
+    }
+
+    /** 目标内容汇总（契约 §4.2）：直接关联 + 下属叶子，同块只出现一次。 */
+    @GetMapping("/documents/{documentId}/fill-targets/{propertyId}/content")
+    public R<?> fillTargetContent(@PathVariable("documentId") String documentId,
+                                  @PathVariable("propertyId") String propertyId) throws CmpException
+    {
+        if (fillWorkspaceService == null)
+        {
+            throw new CmpException(501, "FILL_WORKSPACE", "填充工作台服务未装配");
+        }
+        return R.ok(fillWorkspaceService.targetContent(documentId, propertyId));
+    }
+
+    /** 批量保存（契约 §5）：operationId 幂等；逐项 SAVED/UNCHANGED/CONFLICT/FAILED/UNKNOWN。 */
+    @PostMapping("/documents/{documentId}/fill-workspace/save")
+    public R<?> fillWorkspaceSave(@PathVariable("documentId") String documentId,
+                                  @RequestBody ObjectNode request) throws CmpException
+    {
+        if (fillSaveService == null)
+        {
+            throw new CmpException(501, "FILL_WORKSPACE", "填充保存服务未装配");
+        }
+        return R.ok(fillSaveService.save(documentId, request));
+    }
+
+    /** 已存操作回执（AC19：响应丢失后刷新核对）。 */
+    @GetMapping("/documents/{documentId}/fill-operations/{operationId}")
+    public R<?> fillOperation(@PathVariable("documentId") String documentId,
+                              @PathVariable("operationId") String operationId) throws CmpException
+    {
+        if (fillSaveService == null)
+        {
+            throw new CmpException(501, "FILL_WORKSPACE", "填充保存服务未装配");
+        }
+        return R.ok(fillSaveService.operation(documentId, operationId));
+    }
+
     // ---------------- A1-A3 文档 ----------------
 
     /** A1 上传 */

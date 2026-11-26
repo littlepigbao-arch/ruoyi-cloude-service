@@ -143,7 +143,11 @@ public class CmpPropertyValueWriter
                     "占用状态无法完整核对，暂不能保存：" + usage.getProblemDetail());
         }
         List<String> conflicts = usage.intersect(candidateBlockIdsOf(value));
-        if (!conflicts.isEmpty())
+        // 既有不变量（保留）：同条目同内容再次保存 → 409，不产生重复版本
+        // （CmpRequirementUsageTest.testSameItemSameContentRejected 钉死）。
+        // FW04 仅新增"显式共享"与"版本检查"，不改这条语义：
+        // 工作台入口对同内容改用 UNCHANGED 回执，两者都保证不产生重复版本。
+        if (!request.isSharedReferences() && !conflicts.isEmpty())
         {
             log.warn("CMP 候选内容已被占用，拒绝保存 document={} property={} conflicts={}",
                     documentId, request.getPropertyId(), conflicts);
@@ -153,8 +157,37 @@ public class CmpPropertyValueWriter
         }
 
         // ④ 同事务内分配版本
-        int nextVersion = propertyValueMapper.selectMaxVersion(
-                request.getBusinessObjectId(), request.getPropertyId()) + 1;
+        int latestVersion = propertyValueMapper.selectMaxVersion(
+                request.getBusinessObjectId(), request.getPropertyId());
+        // FW04（任务书 §4.4）：旧面板保存与工作台**同一含义**——
+        //   ① 携带 expectedVersion 时必须等于最新版本（不落后、不超越）；
+        //   ② 共享模式（sharedReferences=true）下同内容重复保存返回原行，不产生重复版本。
+        // 未携带 expectedVersion 时保持既有行为（旧前端无该字段，不强制），
+        // 这是对契约 §5.4 的**有意偏离**，已在交付说明登记。
+        if (request.getExpectedVersion() != null
+                && request.getExpectedVersion().intValue() != latestVersion)
+        {
+            throw CmpException.conflict("FILL_VERSION_CONFLICT",
+                    "该目标已被修改，请刷新后重试（期望版本 " + request.getExpectedVersion()
+                            + "，当前 " + latestVersion + "）");
+        }
+        if (request.isSharedReferences())
+        {
+            String hash = CanonicalJson.canonicalJsonSha256(value);
+            for (CmpPropertyValue previous : propertyValueMapper.selectVersions(
+                    request.getBusinessObjectId(), request.getPropertyId()))
+            {
+                if (previous.getVersionNo() != null
+                        && previous.getVersionNo().intValue() == latestVersion
+                        && documentId.equals(previous.getDocumentId())
+                        && !previous.isClearedRow()
+                        && hash.equals(previous.getValueSha256()))
+                {
+                    return CmpPropertyValueService.toView(previous);
+                }
+            }
+        }
+        int nextVersion = latestVersion + 1;
 
         CmpPropertyValue row = new CmpPropertyValue();
         row.setBusinessObjectId(request.getBusinessObjectId());
@@ -169,6 +202,8 @@ public class CmpPropertyValueWriter
         row.setValueJson(CanonicalJson.canonical(value));
         row.setValueSha256(CanonicalJson.canonicalJsonSha256(value));
         row.setVersionNo(nextVersion);
+        // FW04：清除标记以列为准；普通保存显式写 0（列 NOT NULL，不能依赖默认值）
+        row.setCleared(0);
         row.setCreatedAt(new Date());
         propertyValueMapper.insert(row);
         return CmpPropertyValueService.toView(row);

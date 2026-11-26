@@ -15,13 +15,14 @@
         <result property="valueJson"           column="value_json"/>
         <result property="valueSha256"        column="value_sha256"/>
         <result property="versionNo"           column="version_no"/>
+        <result property="cleared"             column="cleared"/>
         <result property="createdAt"           column="created_at"/>
     </resultMap>
 
     <sql id="selectColumns">
         select id, business_object_id, property_id, document_id, result_ref_job_id, result_ref_attempt_no,
                manifest_sha256, section_ids_json, include_descendants, value_json, value_sha256,
-               version_no, created_at
+               version_no, cleared, created_at
         from cmp_property_value
     </sql>
 
@@ -29,11 +30,11 @@
         insert into cmp_property_value (business_object_id, property_id, document_id,
                                         result_ref_job_id, result_ref_attempt_no, manifest_sha256,
                                         section_ids_json, include_descendants, value_json, value_sha256,
-                                        version_no, created_at)
+                                        version_no, cleared, created_at)
         values (#{businessObjectId}, #{propertyId}, #{documentId},
                 #{resultRefJobId}, #{resultRefAttemptNo}, #{manifestSha256},
                 #{sectionIdsJson}, #{includeDescendants}, #{valueJson}, #{valueSha256},
-                #{versionNo}, #{createdAt})
+                #{versionNo}, #{cleared}, #{createdAt})
     </insert>
 
     <select id="selectMaxVersion" resultType="int">

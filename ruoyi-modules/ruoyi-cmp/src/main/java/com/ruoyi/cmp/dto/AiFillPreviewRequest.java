@@ -15,6 +15,10 @@ public class AiFillPreviewRequest
 {
     /** 目录版本（必须与服务端 catalog 版本全等） */
     private String catalogVersion;
+    private boolean sourceCoverage;
+
+    public boolean isSourceCoverage() { return sourceCoverage; }
+    public void setSourceCoverage(boolean sourceCoverage) { this.sourceCoverage = sourceCoverage; }
 
     /** 结果身份（前端保存当前浏览结构时携带的版本标识，服务端据此判定版本漂移） */
     private ResultIdentity resultIdentity;

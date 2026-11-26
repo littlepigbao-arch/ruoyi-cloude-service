@@ -11,6 +11,7 @@ import com.ruoyi.cmp.mapper.CmpDocumentMapper;
 import com.ruoyi.cmp.mapper.CmpParseJobMapper;
 import com.ruoyi.cmp.mapper.CmpPropertyValueMapper;
 import com.ruoyi.cmp.util.CanonicalJson;
+import com.ruoyi.cmp.util.CmpValueSchemas;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -164,8 +165,11 @@ public class CmpRequirementOverviewService
                 String state = STATE_EMPTY;
                 if (latest != null)
                 {
-                    boolean v2 = isV2(latest);
-                    if (v2)
+                    // FW04：版本判定收敛到 CmpValueSchemas（v2/v3 均视为正式记录），
+                    // 本类不得再出现版本字面量（守卫测试：字面量零出现）。
+                    String kind = CmpValueSchemas.kindOf(latest.getValueJson());
+                    boolean structured = CmpValueSchemas.V2.equals(kind) || CmpValueSchemas.V3.equals(kind);
+                    if (structured)
                     {
                         state = isStale(latest, resultIdentity) ? STATE_SOURCE_STALE : STATE_SAVED;
                         // 复核 P2-1：只有"当前有效"的 SAVED 计入进度；
@@ -182,7 +186,10 @@ public class CmpRequirementOverviewService
                     }
                     it.put("latestValueId", latest.getId());
                     it.put("versionNo", latest.getVersionNo());
-                    it.put("schemaVersion", v2 ? "cmp-property-value-2" : "cmp-property-value-1");
+                    // FW04：回报**真实**版本（v2/v3/v1/UNKNOWN），不把 v3 说成 v2——
+                    // 前端据此决定能否展示工作台字段（targetKind/sharedBlockIds）。
+                    it.put("schemaVersion", kind);
+                    it.put("cleared", Boolean.TRUE.equals(latest.getCleared()));
                     it.put("updatedAt", latest.getCreatedAt() == null ? null
                             : latest.getCreatedAt().toInstant().toString());
                 }
@@ -222,12 +229,6 @@ public class CmpRequirementOverviewService
     private static boolean equalsSafeIgnoreCase(String a, String b)
     {
         return a != null && b != null && a.equalsIgnoreCase(b);
-    }
-
-    private static boolean isV2(CmpPropertyValue row)
-    {
-        String json = row.getValueJson();
-        return json != null && json.contains("\"cmp-property-value-2\"");
     }
 
     /**
@@ -285,7 +286,8 @@ public class CmpRequirementOverviewService
         // 检查仅为数据库行读取（按 manifestSha 定位任务行 + 三元组全等比对），
         // 不做对象下载；实物核验仍发生在资产读取接口。
         view.setSourceAvailable(isSourceLocatable(row));
-        if (!isV2(row))
+        // FW04：v2（旧 B2）与 v3（工作台）都不是 legacy；只有 v1/无法判定才标旧版。
+        if (!CmpValueSchemas.isStructured(row.getValueJson()))
         {
             // v1 只读兼容：可展示，但标记为旧版；缺定位信息时明确不可回查
             view.setLegacy(Boolean.TRUE);
