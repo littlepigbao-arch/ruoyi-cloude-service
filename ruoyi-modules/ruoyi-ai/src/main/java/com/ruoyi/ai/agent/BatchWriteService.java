@@ -211,6 +211,7 @@ public class BatchWriteService {
                 totalCells += (long) h * w;
                 require(totalCells <= AgentTools.MAX_CELLS && batchCount <= MAX_BATCHES, "WRITE_BUDGET_EXCEEDED: 计划或 Sheet 超预算");
                 totalBatches += batchCount;
+                require(totalBatches <= MAX_BATCHES, "WRITE_BUDGET_EXCEEDED: 计划或 Sheet 超预算");
                 int sr = losslessIndex(sheet.path("startRow"), "startRow"), sc = losslessIndex(sheet.path("startColumn"), "startColumn");
                 require((long) sr + h <= 1000000L && (long) sc + w <= 16384L, "BATCH_PLAN_INVALID: 目标超出范围");
                 ObjectNode target = obj().put("sheetId", sheetId).put("startRow", sr).put("startColumn", sc);

@@ -120,6 +120,78 @@ public class BatchWriteServiceMysqlTest extends TestCase {
         } catch (IllegalStateException expected) { assertEquals("rollback probe",expected.getMessage()); }
         for (String table: tables) assertEquals(table,before.get(table),fixture.db.queryForObject("select count(*) from "+table,Long.class));
     }
+
+    private ObjectNode planWithBatchBudgets(int... batchesPerSheet) throws Exception {
+        ObjectNode book = obj().put("id","c5-budget");
+        ArrayNode order = arr(), targets = arr();
+        ObjectNode sheets = obj();
+        for (int i=0; i<batchesPerSheet.length; i++) {
+            String id = "budget-"+i;
+            order.add(id);
+            sheets.set(id,obj().put("id",id).put("name",id).put("rowCount",100).put("columnCount",1000).set("cellData",obj()));
+            ArrayNode values = arr();
+            for (int r=0; r<batchesPerSheet[i]; r++) {
+                ArrayNode row = arr();
+                for (int c=0; c<1000; c++) row.add(r*1000+c);
+                values.add(row);
+            }
+            targets.add(obj().put("sheetId",id).put("startRow",0).put("startColumn",0).set("values",values));
+        }
+        book.set("sheetOrder",order); book.set("sheets",sheets);
+        long wb = fixture.seed(book.toString());
+        ObjectNode ws = fixture.runs.workspace(wb,1);
+        A1TestFixture.inject(svc,"agentEnabled",true);
+        ObjectNode request = obj().put("transportVersion",2).put("requestId",UUID.randomUUID().toString())
+            .put("workbookId",wb).put("branchId",ws.path("branchId").asLong()).put("loadedRevision",ws.path("loadedRevision").asText())
+            .put("expectedDraftVersion",ws.path("draftVersion").asLong()).put("expectedBranchVersion",ws.path("branchVersion").asLong()).put("overwrite","empty-only");
+        request.set("sheets",targets);
+        return request;
+    }
+
+    /** Whole-table checksums include existing lease fences, rows and timestamps, not just row counts. */
+    private Map<String,String> budgetDatabaseState() {
+        Map<String,String> state = new TreeMap<>();
+        for (String table: fixture.db.queryForList("select table_name from information_schema.tables where table_schema=database() and (table_name like 'ai_agent_%' or table_name like 'ai_analysis_%' or table_name like 'ai_workbook%') order by table_name",String.class)) {
+            Object checksum = fixture.db.queryForMap("checksum table `"+table+"` extended").get("Checksum");
+            assertNotNull("checksum unavailable for "+table,checksum);
+            state.put(table,fixture.db.queryForObject("select count(*) from `"+table+"`",Long.class)+":"+checksum);
+        }
+        return state;
+    }
+
+    private void assertPlanBudgetRejectedWithoutChanges(ObjectNode request) {
+        Map<String,String> before = budgetDatabaseState();
+        try {
+            svc.registerPlan(request,1);
+            fail("over-budget whole plan accepted");
+        } catch (IllegalArgumentException expected) {
+            assertTrue(expected.getMessage(),expected.getMessage().contains("WRITE_BUDGET_EXCEEDED"));
+        }
+        assertEquals("budget rejection must not change any existing rows or create ledger/artifact state",before,budgetDatabaseState());
+    }
+
+    public void testC5WholePlanExactly64BatchesAccepted() throws Exception {
+        JsonNode plan = svc.registerPlan(planWithBatchBudgets(32,32),1).path("plan");
+        assertEquals(64,plan.path("totalBatches").asInt());
+        assertEquals(32,plan.path("sheets").get(0).path("totalBatches").asInt());
+        assertEquals("NOT_STARTED",plan.path("sheets").get(1).path("status").asText());
+    }
+
+    public void testC5WholePlan65BatchesRejectedWithoutChanges() throws Exception {
+        // Both Sheets individually satisfy the 64-batch limit; their sum must also satisfy it.
+        ObjectNode request = planWithBatchBudgets(32,33);
+        svc.registerPlan(multiSheetRequest(),1); // Keep a live unrelated lease/ledger as an unchanged baseline.
+        assertPlanBudgetRejectedWithoutChanges(request);
+    }
+
+    public void testC5FourSheets120BatchesRejectedWithoutChanges() throws Exception {
+        assertPlanBudgetRejectedWithoutChanges(planWithBatchBudgets(30,30,30,30));
+    }
+
+    public void testC5SingleSheetBatchBoundaryUnchanged() throws Exception {
+        assertEquals(64,svc.registerPlan(planWithBatchBudgets(64),1).path("plan").path("totalBatches").asInt());
+        assertPlanBudgetRejectedWithoutChanges(planWithBatchBudgets(65));
+    }
     private ObjectNode batchedRequest(int rows,int width,String overwrite){
         ObjectNode ws=fixture.runs.workspace(workbook,1);
         ObjectNode req=obj().put("requestId",UUID.randomUUID().toString()).put("workbookId",workbook)
