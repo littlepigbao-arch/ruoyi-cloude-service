@@ -31,6 +31,11 @@ public class BatchWriteController {
     public R<?> plan(@PathVariable String planId) {
         return R.ok(batches.getPlan(planId, user()));
     }
+    @GetMapping("/batch-plans")
+    public R<?> plans(@RequestParam long workbookId, @RequestParam long branchId,
+                      @RequestParam(defaultValue="1") int page, @RequestParam(defaultValue="20") int pageSize) {
+        return R.ok(batches.listPlans(workbookId, branchId, user(), page, pageSize));
+    }
     @PostMapping(value="/batch-plans/{planId}/sheets/{sheetIndex}", consumes=MediaType.APPLICATION_JSON_VALUE)
     public R<?> nextSheet(@PathVariable String planId, @PathVariable int sheetIndex, HttpServletRequest req) throws IOException {
         long user = user();

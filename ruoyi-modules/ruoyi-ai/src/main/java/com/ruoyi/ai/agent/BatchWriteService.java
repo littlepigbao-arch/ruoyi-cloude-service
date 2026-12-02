@@ -344,6 +344,25 @@ public class BatchWriteService {
         return tx.execute(status -> projectPlan(lockPlan(planId, user)));
     }
 
+    /** Read-only discovery: filter real anchors before pagination; run0 may already be COMPLETED. */
+    public ObjectNode listPlans(long workbook, long branch, long user, int page, int pageSize) {
+        require(page > 0 && page <= 1000000 && pageSize > 0 && pageSize <= 50, "BATCH_PLAN_INVALID: 无效分页");
+        AiWorkbook book = workbooks.selectById(workbook, user);
+        require(book != null && Objects.equals(book.getCurrentBranchId(), branch)
+            && versions.selectBranch(workbook, branch, user) != null, "BATCH_PLAN_NOT_FOUND");
+        String where = " from ai_agent_run where user_id=? and workbook_id=? and branch_id=?"
+            + " and JSON_UNQUOTE(JSON_EXTRACT(state_json,'$.kind'))='BATCH_WRITE'"
+            + " and JSON_TYPE(JSON_EXTRACT(state_json,'$.batchPlan'))='OBJECT'"
+            + " and JSON_UNQUOTE(JSON_EXTRACT(state_json,'$.batchPlanId'))=run_id";
+        long total = store.db.queryForObject("select count(*)" + where, Long.class, user, workbook, branch);
+        ArrayNode items = arr();
+        for (String state : store.db.queryForList("select state_json" + where + " order by created_at desc,run_id desc limit ? offset ?",
+            String.class, user, workbook, branch, pageSize, (page - 1) * pageSize)) {
+            items.add(projectPlan((ObjectNode) parse(state)));
+        }
+        return obj().put("total", total).put("page", page).put("pageSize", pageSize).set("items", items);
+    }
+
     private static String planInputSource(String planId, int index) {
         return ContentHashUtils.sha256(PLAN_INPUT_SCHEMA + ":" + planId + ":" + index);
     }
@@ -592,6 +611,8 @@ public class BatchWriteService {
             if ("DISPATCHED".equals(String.valueOf(b.get("status")))) return obj().put("batchId", String.valueOf(b.get("batch_id"))).put("batchIndex", batchIndex).put("status", "DISPATCHED").put("replayAllowed", false);
             require("PLANNED".equals(String.valueOf(b.get("status"))), "BATCH_STATE_CONFLICT: 批次状态不可派发");
             int next = latestCheckpointBatchIndex(effectId) + 1; require(batchIndex == next, "BATCH_ORDER_INVALID: 批次必须按检查点顺序逐批领取，当前应领取 " + next);
+            // 关开关停止新领取；已在途批次由 receipt 路径按原契约收敛，不受此门禁影响
+            requireCreationEnabled();
             try { if (batchIndex == 0) effects.transition(r.path("effectId").asText(), runId, r.path("effectCallId").asText(), "PREPARED", "CLAIMED", null, null, null); }
             catch (IllegalArgumentException alreadyClaimed) { /* batch 0 re-claim after server-verified not-applied: the effect already sits in CLAIMED */ }
             effects.assertStatus(r.path("effectId").asText(), runId, r.path("effectCallId").asText(), "CLAIMED");

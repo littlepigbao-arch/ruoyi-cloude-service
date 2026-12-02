@@ -36,7 +36,8 @@ public class BatchWriteServiceMysqlTest extends TestCase {
         original=snapshot.toString();workbook=fixture.seed(original);
         branch=fixture.request(workbook,-1,null,original).getBranchId();
         svc=new BatchWriteService(new AgentStore(fixture.db),fixture.guard,fixture.workbooks,fixture.versions,fixture.tx.getTransactionManager());
-        A1TestFixture.inject(svc,"controlledEnabled",true);A1TestFixture.inject(svc,"enabled",true);
+        // B14 领取门禁（任务书 §11.2）后合法领取需三开关全开；本文件全部正例用例显式补齐主开关，负例在各自用例内单独关闭
+        A1TestFixture.inject(svc,"agentEnabled",true);A1TestFixture.inject(svc,"controlledEnabled",true);A1TestFixture.inject(svc,"enabled",true);
         controller=new BatchWriteController(svc);
     }
     @Override protected void tearDown(){fixture.close();}
@@ -54,6 +55,49 @@ public class BatchWriteServiceMysqlTest extends TestCase {
         request.set("sheets",arr().add(obj().put("sheetId","s").put("startRow",0).put("startColumn",0).set("values",arr().add(arr().add(1))))
             .add(obj().put("sheetId","t").put("startRow",1).put("startColumn",0).set("values",arr().add(arr().add("乙").add(0.1).add(true)))));
         return request;
+    }
+
+    private ObjectNode discoverPlans(long wb,long b,long user,int page,int size) throws Exception {
+        try {
+            return (ObjectNode)BatchWriteService.class.getMethod("listPlans",long.class,long.class,long.class,int.class,int.class).invoke(svc,wb,b,user,page,size);
+        } catch (NoSuchMethodException e) {
+            fail("read-only batch plan discovery is missing");return null;
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            if(e.getCause() instanceof IllegalArgumentException)throw (IllegalArgumentException)e.getCause();
+            throw e;
+        }
+    }
+
+    public void testRecoveryDiscoveryPaginatesAnchorsAndIncludesCompletedFirstSheet() throws Exception {
+        ObjectNode request=multiSheetRequest();long wb=request.path("workbookId").asLong(),b=request.path("branchId").asLong();
+        String old=text(svc.registerPlan(request,1).path("plan"),"planId");svc.cancelPlan(old,1,obj().put("transportVersion",2));
+        ObjectNode second=svc.registerPlan(request.deepCopy().put("requestId",UUID.randomUUID().toString()),1);
+        String id=text(second.path("plan"),"planId"),effect=text(second.path("creation"),"effectId");
+        ObjectNode c=claim(effect,0,fenceOf(wb));svc.receiptBatch(effect,0,1,receiptOf(c,true,readbackOf(c)));
+        assertEquals("COMPLETED",fixture.db.queryForObject("select status from ai_agent_run where run_id=?",String.class,id));
+        for(int i=0;i<5;i++){
+            String noise=UUID.randomUUID().toString();
+            fixture.db.update("insert into ai_agent_run(run_id,user_id,workbook_id,branch_id,request_id,request_hash,status,state_json,row_version,created_at,updated_at) values(?,1,?,?,?,?, 'COMPLETED',?,0,now(3),now(3))",noise,wb,b,UUID.randomUUID().toString(),hash(obj()),obj().put("runId",noise).put("kind","PLAN_AGENT").toString());
+        }
+        A1TestFixture.inject(svc,"controlledEnabled",false);A1TestFixture.inject(svc,"enabled",false);
+        Map<String,String> before=budgetDatabaseState();
+        ObjectNode p1=discoverPlans(wb,b,1,1,1),p2=discoverPlans(wb,b,1,2,1),p3=discoverPlans(wb,b,1,3,1);
+        assertEquals(2,p1.path("total").asInt());assertEquals(1,p1.path("items").size());assertEquals(1,p2.path("items").size());assertEquals(0,p3.path("items").size());
+        Set<String> ids=new HashSet<>();ids.add(text(p1.path("items").get(0),"planId"));ids.add(text(p2.path("items").get(0),"planId"));assertEquals(new HashSet<>(Arrays.asList(old,id)),ids);
+        JsonNode live=text(p1.path("items").get(0),"planId").equals(id)?p1.path("items").get(0):p2.path("items").get(0);
+        assertEquals("ACTIVE",live.path("status").asText());assertEquals("NOT_STARTED",live.path("sheets").get(1).path("status").asText());
+        for(String secret:Arrays.asList("artifactId","valuesDigest","claimToken","initialSnapshot","values"))assertFalse(secret,p1.toString().contains("\""+secret+"\""));
+        assertEquals("discovery must not reconcile, claim, refresh leases or mutate state",before,budgetDatabaseState());
+    }
+
+    public void testRecoveryDiscoveryUsesOwnerAndBranchWithoutExistenceProbe() throws Exception {
+        ObjectNode request=multiSheetRequest();svc.registerPlan(request,1);
+        long wb=request.path("workbookId").asLong(),b=request.path("branchId").asLong();
+        String[] messages=new String[3];long[][] denied={{wb,b,2},{Long.MAX_VALUE,b,1},{wb,Long.MAX_VALUE,1}};
+        for(int i=0;i<denied.length;i++){try{discoverPlans(denied[i][0],denied[i][1],denied[i][2],1,20);fail("unowned discovery accepted");}catch(IllegalArgumentException e){messages[i]=e.getMessage();}}
+        assertEquals("BATCH_PLAN_NOT_FOUND",messages[0]);assertEquals(messages[0],messages[1]);assertEquals(messages[0],messages[2]);
+        try{discoverPlans(wb,b,1,0,20);fail("invalid page accepted");}catch(IllegalArgumentException expected){assertTrue(expected.getMessage().contains("BATCH_PLAN_INVALID"));}
+        try{discoverPlans(wb,b,1,1,51);fail("unbounded page accepted");}catch(IllegalArgumentException expected){assertTrue(expected.getMessage().contains("BATCH_PLAN_INVALID"));}
     }
 
     public void testC5FrozenInputResumeAndCancel() throws Exception {
@@ -837,5 +881,161 @@ public class BatchWriteServiceMysqlTest extends TestCase {
         assertEquals("双账号消息一致",r1.getMsg(),r2.getMsg());
         assertNull("双账号响应数据一致（均不带数据）",r1.getData());
         assertNull(r2.getData());
+    }
+
+    // ---------- B14 恢复续派 UI：关开关停止新领取、合法在途回执继续收敛（任务书 §11.3 G01–G06，失败先行） ----------
+
+    private void allSwitches(boolean on) throws Exception {
+        A1TestFixture.inject(svc,"agentEnabled",on);
+        A1TestFixture.inject(svc,"controlledEnabled",on);
+        A1TestFixture.inject(svc,"enabled",on);
+    }
+
+    /** G01：三开关均开时，合法 PLANNED 批次正常领取（DISPATCHED + claimToken）；身份/顺序/租约校验不退化。 */
+    public void testG01ClaimSucceedsWhenAllSwitchesOn() throws Exception {
+        allSwitches(true);
+        ObjectNode created=svc.create(batchedRequest(1250,2,"confirmed"),1);
+        String effectId=created.path("effectId").asText();long fence=fenceOf(workbook);
+        try{claim(effectId,1,fence);fail("out-of-order dispatch accepted");}catch(IllegalArgumentException expected){assertTrue(expected.getMessage(),expected.getMessage().contains("BATCH_ORDER_INVALID"));}
+        try{claim(effectId,0,fence+999);fail("stale fence accepted");}catch(IllegalArgumentException expected){assertTrue(expected.getMessage(),expected.getMessage().contains("WRITE_FENCE_STALE"));}
+        assertEquals("任务不存在或无权访问",msgOf(()->svc.claimBatch(effectId,0,2,obj().put("transportVersion",2).put("clientId","c2-test").put("fencingToken",fence))));
+        ObjectNode c0=claim(effectId,0,fence);
+        assertEquals("DISPATCHED",statusOf(effectId,0));
+        assertTrue("合法领取必须签发 claimToken",c0.path("claimToken").isTextual()&&c0.path("claimToken").asText().length()==36);
+        assertEquals("CLAIMED",effectStatus(effectId));
+        assertEquals("PLANNED",statusOf(effectId,1));
+    }
+
+    /** G02：主开关、受控写开关、C2 开关分别单独关闭时，合法 PLANNED 批次（未超期、租约有效、fence 正确）仍被拒绝，且零副作用。 */
+    public void testG02ClaimRejectedWhenEachSwitchIndividuallyOff() throws Exception {
+        String[] switches={"agentEnabled","controlledEnabled","enabled"};
+        for(String off:switches){
+            allSwitches(true);
+            long wb=fixture.seed(original);
+            ObjectNode created=svc.create(batchedRequestFor(1,wb),1);
+            String effectId=created.path("effectId").asText(),runId=created.path("runId").asText();
+            long fence=fenceOf(wb);
+            A1TestFixture.inject(svc,off,false);
+            Map<String,Object> batchBefore=fixture.db.queryForMap("select status,claim_token from ai_agent_write_batch where effect_id=? and batch_index=0",effectId);
+            Map<String,Object> runBefore=fixture.db.queryForMap("select status,row_version,state_json from ai_agent_run where run_id=?",runId);
+            String effectBefore=effectStatus(effectId);
+            int eventsBefore=fixture.db.queryForObject("select count(*) from ai_agent_event where run_id=?",Integer.class,runId).intValue();
+            try{claim(effectId,0,fence);fail(off+" 单独关闭时新领取未被拒绝");}
+            catch(IllegalArgumentException expected){assertTrue(expected.getMessage(),expected.getMessage().contains("AI_CAPABILITY_BLOCKED"));}
+            assertEquals("拒绝后批次必须保持 PLANNED","PLANNED",statusOf(effectId,0));
+            assertNull("拒绝后不得签发 claim_token",fixture.db.queryForObject("select claim_token from ai_agent_write_batch where effect_id=? and batch_index=0",String.class,effectId));
+            assertEquals("拒绝后批次行不得变化",batchBefore,fixture.db.queryForMap("select status,claim_token from ai_agent_write_batch where effect_id=? and batch_index=0",effectId));
+            assertEquals("拒绝后 effect 状态不得推进",effectBefore,effectStatus(effectId));
+            assertEquals("拒绝后 run 行（状态/row_version/eventSeq）不得变化",runBefore,fixture.db.queryForMap("select status,row_version,state_json from ai_agent_run where run_id=?",runId));
+            assertEquals("拒绝后不得新增事件行",eventsBefore,fixture.db.queryForObject("select count(*) from ai_agent_event where run_id=?",Integer.class,runId).intValue());
+        }
+    }
+
+    /** G03：开关开启时合法领取 → 关闭开关 → 原 claimToken/paramsHash/fence 的有效回执仍按原契约收敛为 PERSISTED；下一 PLANNED 批次不可领取。 */
+    public void testG03InFlightReceiptConvergesAfterSwitchOffThenNextClaimBlocked() throws Exception {
+        allSwitches(true);
+        ObjectNode created=svc.create(batchedRequest(1250,2,"confirmed"),1);
+        String effectId=created.path("effectId").asText();long fence=fenceOf(workbook);
+        ObjectNode c0=claim(effectId,0,fence);
+        A1TestFixture.inject(svc,"controlledEnabled",false);
+        ObjectNode saved=svc.receiptBatch(effectId,0,1,receiptOf(c0,true,readbackOf(c0)));
+        assertEquals("在途批次必须按原契约收敛","PERSISTED",statusOf(effectId,0));
+        assertEquals(Long.valueOf(0L),draftVersion());
+        assertEquals(1,saved.path("persistedCount").asInt());
+        try{claim(effectId,1,fence);fail("关开关后下一批次新领取未被拒绝");}
+        catch(IllegalArgumentException expected){assertTrue(expected.getMessage(),expected.getMessage().contains("AI_CAPABILITY_BLOCKED"));}
+        assertEquals("PLANNED",statusOf(effectId,1));
+        assertNull(fixture.db.queryForObject("select claim_token from ai_agent_write_batch where effect_id=? and batch_index=1",String.class,effectId));
+    }
+
+    /** G04：开关关闭时重传与已保存完全相同的回执 → 返回原事实；persistedCount、检查点、receipt_hash、草稿全部不变，不再次应用/保存。 */
+    public void testG04IdenticalReceiptReplayUnaffectedBySwitchOff() throws Exception {
+        allSwitches(true);
+        ObjectNode created=svc.create(batchedRequest(1250,2,"confirmed"),1);
+        String effectId=created.path("effectId").asText();long fence=fenceOf(workbook);
+        ObjectNode c0=claim(effectId,0,fence);
+        ObjectNode saved=svc.receiptBatch(effectId,0,1,receiptOf(c0,true,readbackOf(c0)));
+        String receiptHash0=fixture.db.queryForObject("select receipt_hash from ai_agent_write_batch where effect_id=? and batch_index=0",String.class,effectId);
+        Long draftV0=draftVersion();String content0=String.valueOf(fixture.status(workbook).get("content"));
+        int checkpoints0=fixture.db.queryForObject("select count(*) from ai_agent_checkpoint where effect_id=?",Integer.class,effectId).intValue();
+        allSwitches(false);
+        ObjectNode replay=svc.receiptBatch(effectId,0,1,receiptOf(c0,true,readbackOf(c0)));
+        assertEquals("PERSISTED",replay.path("batches").get(0).path("status").asText());
+        assertEquals("persistedCount 不得变化",saved.path("persistedCount").asInt(),replay.path("persistedCount").asInt());
+        assertEquals("检查点不得新增",checkpoints0,fixture.db.queryForObject("select count(*) from ai_agent_checkpoint where effect_id=?",Integer.class,effectId).intValue());
+        assertEquals("receipt_hash 不得变化",receiptHash0,fixture.db.queryForObject("select receipt_hash from ai_agent_write_batch where effect_id=? and batch_index=0",String.class,effectId));
+        assertEquals("草稿版本不得变化",draftV0,draftVersion());
+        assertEquals("草稿内容不得变化",content0,String.valueOf(fixture.status(workbook).get("content")));
+    }
+
+    /** G05：开关关闭时 getPlan/effect 读取/cancelPlan 仍按原规则可用；UNKNOWN 未清时取消保持 CANCELLING 待核实、租约保留，不假解锁。 */
+    public void testG05ReadViewCancelAndUnknownProtectionUnaffectedBySwitchOff() throws Exception {
+        // 无在途批次：读取、effect 视图、取消全部沿原规则可用
+        ObjectNode request=multiSheetRequest();
+        ObjectNode created=svc.registerPlan(request,1);
+        String planId=text(created.path("plan"),"planId"),effect=text(created.path("creation"),"effectId");
+        long wb=request.path("workbookId").asLong();
+        allSwitches(false);
+        assertEquals("ACTIVE",text(svc.getPlan(planId,1),"status"));
+        assertEquals(effect,text(svc.view(effect,1),"effectId"));
+        assertEquals("CANCELLED",text(svc.cancelPlan(planId,1,obj().put("transportVersion",2)),"status"));
+        assertEquals(0,leaseOwners(wb));
+        // UNKNOWN 未清：取消保持 CANCELLING、租约保留，经服务端核实后才终结
+        allSwitches(true);
+        ObjectNode request2=multiSheetRequest();
+        ObjectNode created2=svc.registerPlan(request2,1);
+        String planId2=text(created2.path("plan"),"planId"),effect2=text(created2.path("creation"),"effectId");
+        long wb2=request2.path("workbookId").asLong();
+        ObjectNode c0=claim(effect2,0,fenceOf(wb2));
+        svc.receiptBatch(effect2,0,1,receiptOf(c0,false,null));
+        assertEquals("UNKNOWN",statusOf(effect2,0));
+        allSwitches(false);
+        assertEquals("UNKNOWN 未清不得直接终结","CANCELLING",text(svc.cancelPlan(planId2,1,obj().put("transportVersion",2)),"status"));
+        assertEquals("UNKNOWN",statusOf(effect2,0));
+        assertEquals("核实完成前租约保护必须保留",1,leaseOwners(wb2));
+        svc.reconcile(effect2,1,obj().put("transportVersion",2));
+        assertEquals("CANCELLED",text(svc.getPlan(planId2,1),"status"));
+        assertEquals(0,leaseOwners(wb2));
+    }
+
+    /** G06：开关关闭时原保护与口径不变：PERSISTED 重领、重复 DISPATCHED 领取、跨用户、错误 fence、过期、已取消均维持原消息，不得变成 AI_CAPABILITY_BLOCKED。 */
+    public void testG06OriginalProtectionsUnchangedWhenSwitchOff() throws Exception {
+        allSwitches(true);
+        // 运行 A：批次 0 PERSISTED、批次 1 DISPATCHED、批次 2 PLANNED
+        ObjectNode created=svc.create(batchedRequest(1250,2,"confirmed"),1);
+        String effectId=created.path("effectId").asText();long fence=fenceOf(workbook);
+        ObjectNode c0=claim(effectId,0,fence);svc.receiptBatch(effectId,0,1,receiptOf(c0,true,readbackOf(c0)));
+        ObjectNode c1=claim(effectId,1,fence);
+        assertEquals("DISPATCHED",statusOf(effectId,1));
+        // 运行 B（独立工作簿）：批次在途时取消 → CANCELLING + UNKNOWN + 栅栏提升 + 租约保留
+        long wb2=fixture.seed(original);
+        ObjectNode created2=svc.create(batchedRequestFor(1,wb2),1);
+        String effect2=created2.path("effectId").asText(),run2=created2.path("runId").asText();
+        ObjectNode d0=svc.claimBatch(effect2,0,1,obj().put("transportVersion",2).put("clientId","c2-test").put("fencingToken",fenceOf(wb2)));
+        assertEquals("DISPATCHED",statusOf(effect2,0));
+        A1TestFixture.inject(fixture.runs,"batched",svc);
+        assertEquals("CANCELLING",fixture.runs.cancel(run2,1).path("status").asText());
+        assertEquals("UNKNOWN",statusOf(effect2,0));
+        allSwitches(false);
+        // 已 PERSISTED 重领 → 原 BATCH_ALREADY_PERSISTED（不得被门禁口径覆盖）
+        try{claim(effectId,0,fence);fail("persisted batch re-dispatched");}
+        catch(IllegalArgumentException expected){assertTrue(expected.getMessage(),expected.getMessage().contains("BATCH_ALREADY_PERSISTED"));assertFalse(expected.getMessage().contains("AI_CAPABILITY_BLOCKED"));}
+        // 重复 DISPATCHED 领取 → replayAllowed=false，不得重新发票，不得变成 AI_CAPABILITY_BLOCKED
+        ObjectNode dup=claim(effectId,1,fence);
+        assertFalse("重复领取不得重新发票",dup.path("replayAllowed").asBoolean(true));
+        assertFalse(dup.has("claimToken"));
+        assertEquals("DISPATCHED",statusOf(effectId,1));
+        // 跨用户 → 原归属消息
+        assertEquals("任务不存在或无权访问",msgOf(()->svc.claimBatch(effectId,1,2,obj().put("transportVersion",2).put("clientId","c2-test").put("fencingToken",fence))));
+        // 错误 fence → WRITE_FENCE_STALE
+        try{claim(effectId,2,fence+999);fail("stale fence accepted");}catch(IllegalArgumentException expected){assertTrue(expected.getMessage(),expected.getMessage().contains("WRITE_FENCE_STALE"));}
+        // 租约过期 → RESULT_UNKNOWN（不得领取）
+        fixture.db.update("update ai_agent_lease set expires_at=0 where workbook_id=?",workbook);
+        try{claim(effectId,2,fence);fail("expired lease claim accepted");}catch(IllegalArgumentException expected){assertTrue(expected.getMessage(),expected.getMessage().contains("RESULT_UNKNOWN"));}
+        assertEquals("PLANNED",statusOf(effectId,2));
+        // 已取消（CANCELLING 待核实）→ 原 RESULT_UNKNOWN 口径，不得变成 AI_CAPABILITY_BLOCKED
+        try{svc.claimBatch(effect2,0,1,obj().put("transportVersion",2).put("clientId","c2-test").put("fencingToken",fenceOf(wb2)));fail("cancelled run claim accepted");}
+        catch(IllegalArgumentException expected){assertTrue(expected.getMessage(),expected.getMessage().contains("RESULT_UNKNOWN"));assertFalse(expected.getMessage().contains("AI_CAPABILITY_BLOCKED"));}
+        assertEquals("UNKNOWN",statusOf(effect2,0));
     }
 }
