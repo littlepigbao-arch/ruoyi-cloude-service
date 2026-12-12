@@ -21,6 +21,31 @@ public class AgentStore {
         require(!rows.isEmpty(), "任务不存在");
         return (ObjectNode) parse(rows.get(0));
     }
+    public long ownedWorkbook(String id, long user) {
+        List<Map<String, Object>> rows = db.queryForList("select user_id,workbook_id from ai_agent_run where run_id=?", id);
+        require(!rows.isEmpty(), "任务不存在");
+        Map<String, Object> row = rows.get(0);
+        require(((Number) row.get("user_id")).longValue() == user, "任务不存在或无权访问");
+        return ((Number) row.get("workbook_id")).longValue();
+    }
+
+    public ObjectNode planningState(String id) {
+        List<String> rows = db.queryForList(
+            "select JSON_EXTRACT(state_json,'$.runId','$.userId','$.fencingToken','$.deadline','$.planningToken','$.status') "
+                + "from ai_agent_run where run_id=? and status='PLANNING'", String.class, id);
+        ObjectNode out = obj();
+        if (rows.isEmpty() || rows.get(0) == null) return out;
+        JsonNode fields = parse(rows.get(0));
+        // MySQL omits missing paths. Require a complete tuple before assigning fields.
+        if (!fields.isArray() || fields.size() != 6) return out;
+        out.set("runId", fields.get(0));
+        out.set("userId", fields.get(1));
+        out.set("fencingToken", fields.get(2));
+        out.set("deadline", fields.get(3));
+        out.set("planningToken", fields.get(4));
+        out.set("status", fields.get(5));
+        return out;
+    }
     public ObjectNode locked(String id) {
         return (ObjectNode) parse(db.queryForObject("select state_json from ai_agent_run where run_id=? for update", String.class, id));
     }

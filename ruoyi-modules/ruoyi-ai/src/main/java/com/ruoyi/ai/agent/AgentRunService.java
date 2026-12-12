@@ -27,6 +27,7 @@ import static com.ruoyi.ai.agent.AgentJson.*;
 @EnableScheduling
 public class AgentRunService implements DisposableBean {
     private static final Logger LOG = LoggerFactory.getLogger(AgentRunService.class);
+    private static final String LEASE_LOST = "浏览器断线或租约过期；重新加载草稿后恢复，不能重放未知写入";
     private final AgentStore store;
     private final AgentWriteGuard guard;
     private final AgentTools tools;
@@ -106,7 +107,13 @@ public class AgentRunService implements DisposableBean {
         }
         return obj().put("runId",id).put("workbookId",r.path("workbookId").asLong()).set("items",items);
     }
-    public List<JsonNode> events(String id,long user,long after){get(id,user);List<JsonNode> out=new ArrayList<>();store.db.queryForList("select event_json from ai_agent_event where run_id=? and sequence_no>? order by sequence_no limit 200",String.class,id,Math.max(0,after)).forEach(s->out.add(parse(s)));return out;}
+    public List<JsonNode> events(String id,long user,long after){
+        store.ownedWorkbook(id,user);
+        List<JsonNode> out=new ArrayList<>();
+        store.db.queryForList("select event_json from ai_agent_event where run_id=? and sequence_no>? order by sequence_no limit 200",
+            String.class,id,Math.max(0,after)).forEach(s->out.add(parse(s)));
+        return out;
+    }
     public ObjectNode active(long workbook,long user){guardOwnership(workbook,user);if(!recoveryAvailable())return obj();List<String> ids=store.db.queryForList("select run_id from ai_agent_run where workbook_id=? and user_id=? order by created_at desc limit 1",String.class,workbook,user);return ids.isEmpty()?obj():get(ids.get(0),user);}
     /** Query persisted identity under the creation lock. Absence is never proof that creation failed. */
     public ObjectNode resolveCreation(ObjectNode query,long user){
@@ -123,8 +130,20 @@ public class AgentRunService implements DisposableBean {
     }
     private void guardOwnership(long workbook,long user){require(workbooks.selectById(workbook,user)!=null,"工作簿不存在或无权访问");}
     private <T> T mutate(String id,long user,Function<ObjectNode,T> fn){
-        ObjectNode preview=store.get(id);require(preview.path("userId").asLong()==user,"任务不存在或无权访问");
-        return tx.execute(status->{guard.lock(preview.path("workbookId").asLong(),user);ObjectNode r=store.locked(id);T out=fn.apply(r);store.save(r);return out;});
+        return withLockedRun(id,user,r->{
+            T out=fn.apply(r);
+            store.save(r);
+            return out;
+        });
+    }
+    private <T> T withLockedRun(String id,long user,Function<ObjectNode,T> fn){
+        long workbook=store.ownedWorkbook(id,user);
+        return tx.execute(status->{
+            guard.lock(workbook,user);
+            ObjectNode r=store.locked(id);
+            require(r.path("userId").asLong()==user&&r.path("workbookId").asLong()==workbook,"任务不存在或无权访问");
+            return fn.apply(r);
+        });
     }
     public ObjectNode create(ObjectNode req,long user){WriteManifest.checkTransport(req);enabledCheck();
         String goal=text(req,"goal"),requestId=text(req,"requestId");require(goal.length()<=8000&&requestId.length()<=80,"请求过长");long workbook=req.path("workbookId").asLong(),branch=req.path("branchId").asLong();
@@ -247,17 +266,81 @@ public class AgentRunService implements DisposableBean {
     private static boolean terminal(JsonNode r){return Arrays.asList("COMPLETED","CANCELLED","FAILED").contains(r.path("status").asText());}
     private void pause(ObjectNode r,String why){r.put("status","PAUSED").put("message",why);store.event(r,"PAUSED",why);}
     private void finish(ObjectNode r,String status,String why){r.put("status",status).put("message",why);store.db.update("update ai_agent_lease set run_id=null,expires_at=0 where workbook_id=? and run_id=?",r.path("workbookId").asLong(),r.path("runId").asText());store.event(r,status,why);}
-    private ObjectNode view(ObjectNode r){ObjectNode v=r.deepCopy();v.remove(Arrays.asList("initialSnapshot","expectedSnapshot","proposal","requestHash","batchPlan","batchPlanId","batchPlanSheetIndex"));if(v.has("call")){ObjectNode c=(ObjectNode)v.get("call");c.remove("claimToken");}if(v.path("unresolvedLegacyCall").isObject())((ObjectNode)v.get("unresolvedLegacyCall")).remove("claimToken");return v;}
+    private ObjectNode view(ObjectNode r){
+        ObjectNode visible=obj().setAll(r);
+        visible.remove(Arrays.asList("initialSnapshot","expectedSnapshot","proposal","requestHash","batchPlan","batchPlanId","batchPlanSheetIndex"));
+        ObjectNode v=visible.deepCopy();
+        if(v.has("call"))((ObjectNode)v.get("call")).remove("claimToken");
+        if(v.path("unresolvedLegacyCall").isObject())((ObjectNode)v.get("unresolvedLegacyCall")).remove("claimToken");
+        return v;
+    }
     private String scanAfterRunId="";
     @Scheduled(fixedDelay=1500)
-    public void tick(){try{if(!recoveryAvailable())return;List<Map<String,Object>> runs=store.db.queryForList("select run_id,user_id from ai_agent_run where run_id>? and status in ('QUEUED','PREPARING','PLANNING','EXECUTING','REPLANNING','VERIFYING','CANCELLING','PAUSED','WAITING_USER') order by run_id limit 20",scanAfterRunId);if(runs.isEmpty()){scanAfterRunId="";return;}for(Map<String,Object> row:runs){String id=String.valueOf(row.get("run_id"));scanAfterRunId=id;long user=((Number)row.get("user_id")).longValue();try{ObjectNode job=mutate(id,user,this::advance);if(job!=null&&!planning.submit(()->{try{plan(job,user);}catch(Exception failure){LOG.warn("Agent planning {} failed after dispatch: {}",id,failure.getMessage());}})){
-                    mutate(id,user,r->{if("PLANNING".equals(r.path("status").asText())&&r.path("planningToken").equals(job.path("planningToken")))pause(r,"模型工作队列已满；本次调用未执行，请核实后恢复");return null;});
-                }}catch(Exception e){LOG.warn("Agent run {} paused: {}",id,e.getMessage());try{mutate(id,user,r->{if(!terminal(r))pause(r,e.getMessage());return null;});}catch(Exception ignored){LOG.warn("Agent state unavailable: {}",id);}}}}catch(Exception e){LOG.warn("Agent scheduler unavailable; check migration: {}",e.getMessage());}}
+    public void tick(){
+        try{
+            if(!recoveryAvailable())return;
+            List<Map<String,Object>> runs=store.db.queryForList(
+                "select run_id,user_id,case when status='PAUSED' and JSON_VALID(state_json) then "
+                    +"cast(JSON_EXTRACT(state_json,'$.message','$.call.status','$.call.transportVersion','$.kind') "
+                    +"as char character set utf8mb4) end as pause_state "
+                    +"from ai_agent_run where run_id>? and status in ('QUEUED','PREPARING','PLANNING','EXECUTING','REPLANNING',"
+                    +"'VERIFYING','CANCELLING','PAUSED','WAITING_USER') order by run_id limit 20",scanAfterRunId);
+            if(runs.isEmpty()){scanAfterRunId="";return;}
+            for(Map<String,Object> row:runs){
+                String id=String.valueOf(row.get("run_id"));
+                scanAfterRunId=id;
+                long user=((Number)row.get("user_id")).longValue();
+                try{
+                    if(!alreadyPausedWithoutCall(row.get("pause_state")))scheduleRun(id,user);
+                }catch(Exception e){
+                    LOG.warn("Agent run {} paused: {}",id,e.getMessage());
+                    try{mutate(id,user,r->{if(!terminal(r))pause(r,e.getMessage());return null;});}
+                    catch(Exception ignored){LOG.warn("Agent state unavailable: {}",id);}
+                }
+            }
+        }catch(Exception e){LOG.warn("Agent scheduler unavailable; check migration: {}",e.getMessage());}
+    }
+    void scheduleRun(String id,long user){
+        ObjectNode job=withLockedRun(id,user,this::advanceScheduled);
+        if(job!=null&&!planning.submit(()->{
+            try{plan(job,user);}
+            catch(Exception failure){LOG.warn("Agent planning {} failed after dispatch: {}",id,failure.getMessage());}
+        })){
+            mutate(id,user,r->{
+                if("PLANNING".equals(r.path("status").asText())&&r.path("planningToken").equals(job.path("planningToken")))
+                    pause(r,"模型工作队列已满；本次调用未执行，请核实后恢复");
+                return null;
+            });
+        }
+    }
     @Override public void destroy(){planning.close();}
+    static boolean alreadyPausedWithoutCall(Object projection){
+        if(!(projection instanceof String))return false;
+        JsonNode fields=parse((String)projection);
+        // Missing paths are omitted. A single element also excludes controlled and batched runs with an explicit kind.
+        return fields.isArray()&&fields.size()==1&&LEASE_LOST.equals(fields.get(0).asText());
+    }
+    private static boolean leaseLossRecorded(JsonNode r){
+        return "PAUSED".equals(r.path("status").asText())&&LEASE_LOST.equals(r.path("message").asText());
+    }
+    private ObjectNode advanceScheduled(ObjectNode r){
+        boolean managed=BatchWriteService.ownsBatchedLifecycle(r)||ControlledWriteService.ownsLifecycle(r);
+        String status=r.path("status").asText();
+        boolean mayBeIdle="PLANNING".equals(status)||leaseLossRecorded(r);
+        long eventSeq=r.path("eventSeq").asLong();
+        ObjectNode job=advance(r);
+        if(managed||!mayBeIdle||!status.equals(r.path("status").asText())||eventSeq!=r.path("eventSeq").asLong())store.save(r);
+        return job;
+    }
     private ObjectNode advance(ObjectNode r){if(terminal(r))return null;
         if(batched!=null&&BatchWriteService.ownsBatchedLifecycle(r)){batched.reconcileRunLocked(r);return null;}
         if(controlled!=null&&controlled.reconcileLifecycleLocked(r))return null;
-        try{lease(r);}catch(Exception e){if(r.has("call")&&"CLAIMED".equals(r.path("call").path("status").asText())){((ObjectNode)r.get("call")).put("status","UNKNOWN");store.call(r,(ObjectNode)r.get("call"));}pause(r,"浏览器断线或租约过期；重新加载草稿后恢复，不能重放未知写入");return null;}
+        try{lease(r);}catch(Exception e){
+            boolean claimed="CLAIMED".equals(r.path("call").path("status").asText());
+            if(claimed){((ObjectNode)r.get("call")).put("status","UNKNOWN");store.call(r,(ObjectNode)r.get("call"));}
+            if(claimed||!leaseLossRecorded(r))pause(r,LEASE_LOST);
+            return null;
+        }
         if(System.currentTimeMillis()>=r.path("deadline").asLong()){if(!"PAUSED".equals(r.path("status").asText()))pause(r,"任务时间预算已耗尽；请核实或取消，不自动重放");return null;}
         if(Arrays.asList("QUEUED","REPLANNING").contains(r.path("status").asText())&&blockUnsafeReplan(r))return null;
         if(!enabled()||Arrays.asList("PAUSED","WAITING_USER").contains(r.path("status").asText()))return null;
@@ -269,7 +352,14 @@ public class AgentRunService implements DisposableBean {
             if(blockUnsafeReplan(r))return null;
             require(r.path("modelCalls").asInt()<30&&r.path("tokens").asInt()<tokenLimit,"模型预算耗尽");
             if("REPLANNING".equals(status)){require(replanning&&r.path("replans").asInt()<3,"重规划次数耗尽或未启用");r.put("replans",r.path("replans").asInt()+1);}
-            r.put("status","PLANNING").put("planningAt",System.currentTimeMillis()).put("planningToken",UUID.randomUUID().toString()).put("modelCalls",r.path("modelCalls").asInt()+1);store.event(r,"PLANNING","正在根据真实结构生成可执行计划");return r.deepCopy();
+            r.put("status","PLANNING").put("planningAt",System.currentTimeMillis()).put("planningToken",UUID.randomUUID().toString()).put("modelCalls",r.path("modelCalls").asInt()+1);
+            store.event(r,"PLANNING","正在根据真实结构生成可执行计划");
+            try{
+                return planningJob(r);
+            }catch(IllegalArgumentException e){
+                pause(r,"计划未生成或未通过验证："+e.getMessage());
+                return null;
+            }
         }
         if(r.has("call")){ObjectNode inFlight=(ObjectNode)r.get("call");if("CLAIMED".equals(inFlight.path("status").asText())){inFlight.put("status","UNKNOWN");store.call(r,inFlight);}pause(r,"SNAPSHOT_WRITE_BLOCKED: 在途写入先核实并取消，禁止重放");return null;}
         admitPlan(r.path("plan"),r);
@@ -289,6 +379,15 @@ public class AgentRunService implements DisposableBean {
     }
     private void completeStep(ObjectNode r,ObjectNode output){ObjectNode step=(ObjectNode)r.path("plan").path("steps").get(r.path("stepIndex").asInt());step.put("status","SUCCEEDED");step.set("resultRefs",output);((ObjectNode)r.path("outputs")).set(step.path("stepId").asText(),output);((ArrayNode)r.path("completedSteps")).add(step.deepCopy());saveStep(r,step);r.put("stepIndex",r.path("stepIndex").asInt()+1);store.event(r,"STEP_SUCCEEDED",step.path("objective").asText()+"：程序验证通过");}
     private void saveStep(ObjectNode r,JsonNode step){store.db.update("insert into ai_agent_step(run_id,plan_version,step_id,status,definition_json) values (?,?,?,?,?) on duplicate key update status=values(status),definition_json=values(definition_json)",r.path("runId").asText(),r.path("planVersion").asInt(),step.path("stepId").asText(),step.path("status").asText(),step.toString());}
+    static ObjectNode planningJob(ObjectNode run){
+        ObjectNode job=obj();
+        for(String field:Arrays.asList("runId","userId","fencingToken","planningToken","goal","allowOverwrite","constraints",
+            "resultSheetAuthorization","completedSteps","lastError","writeScopes")){
+            if(run.has(field))job.set(field,run.get(field).deepCopy());
+        }
+        job.set("catalog",AgentTools.catalog(run.path("expectedSnapshot")));
+        return job;
+    }
     static boolean planningStillCurrent(JsonNode persisted,JsonNode dispatched,long now){
         JsonNode deadline=persisted.path("deadline"),leftUser=persisted.path("userId"),rightUser=dispatched.path("userId"),leftFence=persisted.path("fencingToken"),rightFence=dispatched.path("fencingToken");
         return "PLANNING".equals(persisted.path("status").asText())&&persisted.path("runId").isTextual()&&persisted.path("runId").equals(dispatched.path("runId"))
@@ -299,8 +398,8 @@ public class AgentRunService implements DisposableBean {
     }
     private void plan(ObjectNode job,long user){String id=job.path("runId").asText();try{
         // A queued task may have timed out or been cancelled while another model call blocked.
-        if(!planningStillCurrent(store.get(id),job,System.currentTimeMillis()))return;
-        ObjectNode context=obj().put("goal",job.path("goal").asText()).put("allowOverwrite",job.path("allowOverwrite").asBoolean());context.set("constraints",job.path("constraints"));if(job.has("resultSheetAuthorization"))context.set("resultSheetAuthorization",job.path("resultSheetAuthorization"));context.set("catalog",AgentTools.catalog(job.path("expectedSnapshot")));context.set("completedSteps",job.path("completedSteps"));context.put("lastError",job.path("lastError").asText());
+        if(!planningStillCurrent(store.planningState(id),job,System.currentTimeMillis()))return;
+        ObjectNode context=obj().put("goal",job.path("goal").asText()).put("allowOverwrite",job.path("allowOverwrite").asBoolean());context.set("constraints",job.path("constraints"));if(job.has("resultSheetAuthorization"))context.set("resultSheetAuthorization",job.path("resultSheetAuthorization"));context.set("catalog",job.path("catalog"));context.set("completedSteps",job.path("completedSteps"));context.put("lastError",job.path("lastError").asText());
         require(context.toString().length()<=contextLimit,"上下文超过预算，请缩小目标或开始新会话；完整历史已保留");
         context.set("writeScopes",job.path("writeScopes"));context.set("availableTools",JSON.valueToTree(availableTools()));
         List<Map<String,String>> messages=new ArrayList<>();Map<String,String> system=new HashMap<>();system.put("role","system");system.put("content",(resultWritesEnabled()?"B9 开放单次有界 write_result，dataset 必须为上游数据集 $step 引用，明确现有目标 sheetId/range/overwrite，目标不得使用来源 Sheet，最多1000格（含表头），必须 verify_result kind:matches_write 精确匹配目标。不能与 apply_actions 或其他写回混排，写回后只允许验证；禁止隐式新 Sheet、highlight、字面 resultRef/sourceRevision。若上下文明确提供 resultSheetAuthorization，则只能单次 write_result 使用 dataset/newSheet/overwrite:confirmed，其中 newSheet 必须逐字段等于该授权，不生成 sheetId；新 Sheet 将原子创建并填充，之后 verify_result kind:matches_structure，sheetId 为授权 anchorSheetId、range 为锚点整表范围。没有该授权禁止 newSheet。以下旧契约中 write_result 不支持的声明在本 B9 子集由本条替代。":"")+(readDisplayEnabled()?ReadDisplayTools.CONTRACT:"")+AgentPlan.contract(formatActionsEnabled(),filterActionsEnabled(),formulaActionsEnabled(),mergeActionsEnabled(),structureActionsEnabled(),sheetActionsEnabled(),sheetRenameActionsEnabled(),sheetCopyActionsEnabled(),sheetDeleteActionsEnabled())+"重规划只生成剩余工作，不得重复已成功写入；已完成记录不可删除。当前计划必须独立可执行，需要的旧数据重新提取。"+(controlledWritesEnabled()&&!formatActionsEnabled()?"B1仅允许apply_actions中的setCell/setValues标量值；不得生成公式、样式、清空或write_result。目标必须在writeScopes之内，每次最多1000格。":""));messages.add(system);Map<String,String> userMessage=new HashMap<>();userMessage.put("role","user");userMessage.put("content",context.toString());messages.add(userMessage);

@@ -34,7 +34,7 @@ public class ReplanGuardTest extends TestCase {
                 response.setContent("{\"steps\":[{\"stepId\":\"again\",\"tool\":\"get_workbook_catalog\",\"dependsOn\":[],\"inputBindings\":{},\"verificationRules\":[{\"type\":\"tool_success\"}]}],\"acceptanceCriteria\":[{\"type\":\"step_succeeded\",\"stepId\":\"again\"}]}");return response;
             }
         });
-        Method plan=AgentRunService.class.getDeclaredMethod("plan",ObjectNode.class,long.class);plan.setAccessible(true);plan.invoke(f.runs,run,1L);
+        Method plan=AgentRunService.class.getDeclaredMethod("plan",ObjectNode.class,long.class);plan.setAccessible(true);plan.invoke(f.runs,AgentRunService.planningJob(run),1L);
         ObjectNode actual=f.runs.get(run.path("runId").asText(),1);assertEquals("PAUSED",actual.path("status").asText());assertEquals("evidence",actual.path("outputs").path("keep").asText());assertEquals(1,actual.path("planVersion").asInt());
         assertEquals(0,f.db.queryForObject("select count(*) from ai_agent_plan where run_id=?",Integer.class,run.path("runId").asText()).intValue());
     }
