@@ -45,4 +45,23 @@ inventory:
     connect-timeout-ms: 2000
     read-timeout-ms: 30000
     download-read-timeout-ms: 300000
+    # 可选：仅从此 MinIO origin 取回预签名文件并流式返回浏览器。
+    download-origin: ${INVENTORY_DOWNLOAD_ORIGIN:}
     max-json-bytes: 2097152
+
+# C909 单机清册 P2 接入（909 独立键；与 C919 inventory.* 完全分开）
+# base-url 为空 = 未配置：909 接口返回 NOT_CONFIGURED，C919 路由与默认行为不变（P2-12）。
+inventory909:
+  upstream:
+    # 8848 的 909 服务基址；本地联调设 INVENTORY909_UPSTREAM_URL=http://127.0.0.1:8848
+    base-url: ${INVENTORY909_UPSTREAM_URL:}
+    # 909 上游固定前缀
+    api-prefix: /api/v1/inventory909
+    # X-API-Key 仅服务端使用（不落浏览器）；为空则不发送
+    api-key: ${INVENTORY909_API_KEY:}
+    connect-timeout-ms: 2000
+    read-timeout-ms: 30000
+    download-read-timeout-ms: 300000
+    max-json-bytes: 2097152
+  # 上传上限（字节），默认 64 MiB，与 8848 INVENTORY909_MAX_UPLOAD_BYTES 一致
+  max-upload-bytes: 67108864

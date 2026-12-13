@@ -8,7 +8,7 @@
 RuoYi-Cloud 新模块 `ruoyi-inventory`，转发内网 8848 清册服务（`/api/v1/inventory/**`）的两条链路：
 
 - **生成**：`POST /references`（参考软件清册）→ `POST /jobs` → `GET /jobs/{id}` → `POST /jobs/{id}/continue` → `GET /jobs/{id}/download`
-- **差异比较**：`POST /comparisons`（multipart，两份成品附件 1）→ `GET /comparisons/{id}` → `GET /comparisons/{id}/download`
+- **差异比较**：`POST /comparisons`（multipart，同类型的两份清册，附件 1–4）→ `GET /comparisons/{id}` → `GET /comparisons/{id}/download`
 
 - 端口：**9303**（cmp=9302 之后顺排；启动前请再核冲突）
 - 应用名：`ruoyi-inventory`
@@ -46,13 +46,13 @@ RuoYi-Cloud 新模块 `ruoyi-inventory`，转发内网 8848 清册服务（`/api
 - **同键跨种类**：生成与比较的任务 ID 同源于幂等键，归属表主键为
   `(task_kind, task_id)`——同一账号复用同一键做两类任务时归属互不覆盖，
   两条任务的查询都放行（集成测试 `sameKeyAcrossKindsIsIndependent`）。
-- **下载重定向**：ZIP / 报告下载把上游 302 的 `Location`（MinIO 短时地址）原样透传给浏览器，
-  200 直传字节；集成测试覆盖两个下载接口的 302 用例。
+- **下载重定向**：上游 200 直传文件。上游 302 且已配置 `INVENTORY_DOWNLOAD_ORIGIN` 时，由 Java 读取可信 MinIO 源并流式返回比对报告。
+  比对报告未配置下载源时返回 502，浏览器始终通过若依下载。生成清册的 ZIP 在未配置下载源时仍沿用既有 302 行为。
 - **fail-closed**：无归属记录的历史任务/他平台任务一律 403；引用的参考软件清册
   （`previous_software_id`）须为本账号上传，否则 403。
 - 身份来源与生产一致：网关注入 `user_id` 头 → `HeaderInterceptor` → `SecurityUtils`。
-- 测试：`InventoryOwnershipIntegrationTest`（H2 内存库 + 上游替身，双账号 9 用例，
-  含重复提交核对与 302 下载透传）+ `TaskJsonTest`（ID 提取 6 用例），
+- 测试：`InventoryOwnershipIntegrationTest`（H2 内存库 + 上游替身，双账号校验、重复提交及下载）
+  + `InventoryPresignedDownloadTest`（可信存储源下载）+ `TaskJsonTest`（ID 提取），
   回退归属校验后相关用例按预期失败。
 - **现场待办**：真实网关 + MySQL 上跑双账号验收（账号 A 提交，账号 B 查询/下载被拒）。
 
@@ -70,6 +70,7 @@ RuoYi-Cloud 新模块 `ruoyi-inventory`，转发内网 8848 清册服务（`/api
 ```bash
 set INVENTORY_UPSTREAM_URL=http://127.0.0.1:8848
 set INVENTORY_API_KEY=<8848 的服务端密钥>
+set INVENTORY_DOWNLOAD_ORIGIN=<MinIO 预签名地址的协议、主机和端口>
 java -jar ruoyi-modules/ruoyi-inventory/target/ruoyi-modules-inventory.jar
 ```
 

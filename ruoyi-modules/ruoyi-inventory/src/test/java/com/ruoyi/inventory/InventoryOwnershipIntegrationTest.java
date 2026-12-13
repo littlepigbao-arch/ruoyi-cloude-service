@@ -1,5 +1,6 @@
 package com.ruoyi.inventory;
 
+import java.nio.charset.StandardCharsets;
 import com.ruoyi.inventory.client.InventoryClient;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -13,6 +14,7 @@ import org.springframework.web.context.WebApplicationContext;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -24,7 +26,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * 经 HeaderInterceptor 写入 SecurityContextHolder；测试直接设置同名头模拟两个账号。
  * 上游 8848 用替身（固定 202 + job_id），不依赖真实服务与密钥；归属表用 H2 内存库（MySQL 模式）。
  */
-@SpringBootTest
+@SpringBootTest(properties = "inventory.upstream.download-origin=")
 public class InventoryOwnershipIntegrationTest
 {
     private static final String JOB_ID = "11111111-2222-3333-4444-555555555555";
@@ -222,7 +224,7 @@ public class InventoryOwnershipIntegrationTest
     }
 
     @Test
-    void comparisonDownloadRedirectPreservesLocation() throws Exception
+    void comparisonDownloadWithoutTrustedOriginDoesNotRedirectBrowser() throws Exception
     {
         submitComparisonAsUserA();
         org.mockito.Mockito.when(client.exchange(
@@ -234,8 +236,55 @@ public class InventoryOwnershipIntegrationTest
                 org.mockito.ArgumentMatchers.anyBoolean()))
                 .thenReturn(InventoryClient.Result.redirect(REDIRECT_URL));
         mvc.perform(asUser(get("/v1/comparisons/" + CMP_ID + "/download"), "1001", "userA"))
-                .andExpect(status().isFound())
-                .andExpect(header().string("Location", REDIRECT_URL));
+                .andExpect(status().isBadGateway())
+                .andExpect(header().doesNotExist("Location"))
+                .andExpect(jsonPath("$.code").value(502));
+    }
+
+    @Test
+    void comparisonDownloadPreservesDirectFileAndUpstreamError() throws Exception
+    {
+        submitComparisonAsUserA();
+        String path = "/comparisons/" + CMP_ID + "/download";
+        byte[] report = {1, 2, 3};
+        org.mockito.Mockito.when(client.exchange("GET", path, null, null, null, true))
+                .thenReturn(new InventoryClient.Result(200, "application/octet-stream",
+                        "attachment; filename=report.xlsx", null, report))
+                .thenReturn(new InventoryClient.Result(409, "application/json", null, null,
+                        "{\"detail\":\"not ready\"}".getBytes(StandardCharsets.UTF_8)));
+
+        mvc.perform(asUser(get("/v1" + path), "1001", "userA"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Content-Disposition", "attachment; filename=report.xlsx"))
+                .andExpect(content().bytes(report));
+        mvc.perform(asUser(get("/v1" + path), "1001", "userA"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail").value("not ready"));
+    }
+
+    @Test
+    void comparisonSubmitAndStatusDoNotForwardUnexpectedRedirects() throws Exception
+    {
+        submitComparisonAsUserA();
+        org.mockito.Mockito.when(client.exchange("GET", "/comparisons/" + CMP_ID, null, null, null, false))
+                .thenReturn(InventoryClient.Result.redirect(REDIRECT_URL));
+        org.mockito.Mockito.when(client.exchange(
+                org.mockito.ArgumentMatchers.eq("POST"),
+                org.mockito.ArgumentMatchers.eq("/comparisons"),
+                org.mockito.ArgumentMatchers.eq(OTHER_JOB_ID),
+                org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.any(byte[].class),
+                org.mockito.ArgumentMatchers.eq(false)))
+                .thenReturn(InventoryClient.Result.redirect(REDIRECT_URL));
+
+        mvc.perform(asUser(get("/v1/comparisons/" + CMP_ID), "1001", "userA"))
+                .andExpect(status().isBadGateway())
+                .andExpect(header().doesNotExist("Location"));
+        mvc.perform(asUser(post("/v1/comparisons"), "1001", "userA")
+                        .contentType(MediaType.MULTIPART_FORM_DATA)
+                        .header("Idempotency-Key", OTHER_JOB_ID))
+                .andExpect(status().isBadGateway())
+                .andExpect(header().doesNotExist("Location"));
     }
 
     // ------------------------------------------------------------ 补充：同键跨种类（job / comparison 各自独立归属）

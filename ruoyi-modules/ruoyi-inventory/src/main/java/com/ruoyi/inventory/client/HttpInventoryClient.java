@@ -59,7 +59,7 @@ public class HttpInventoryClient implements InventoryClient
             conn.setRequestMethod(method);
             conn.setConnectTimeout(props.getUpstream().getConnectTimeoutMs());
             conn.setReadTimeout(download ? props.getUpstream().getDownloadReadTimeoutMs() : props.getUpstream().getReadTimeoutMs());
-            conn.setInstanceFollowRedirects(false); // 302 交给浏览器（MinIO 短时地址）
+            conn.setInstanceFollowRedirects(false); // 重定向由控制器按接口处理
             conn.setDoInput(true);
             String apiKey = env(props.getUpstream().getApiKeyEnv());
             if (apiKey != null)

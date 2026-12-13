@@ -41,6 +41,9 @@ public class InventoryProperties
         /** 下载读取超时（毫秒）：ZIP / 报告可能较大 */
         private int downloadReadTimeoutMs = 300000;
 
+        /** MinIO 下载源（如 https://minio.example:9000），空值保留现有重定向。 */
+        private String downloadOrigin = "";
+
         /** 上游响应体上限（字节）：状态 JSON 很小，防止异常响应占满内存 */
         private long maxJsonBytes = 2L * 1024 * 1024;
 
@@ -102,6 +105,16 @@ public class InventoryProperties
         public void setDownloadReadTimeoutMs(int downloadReadTimeoutMs)
         {
             this.downloadReadTimeoutMs = downloadReadTimeoutMs;
+        }
+
+        public String getDownloadOrigin()
+        {
+            return downloadOrigin;
+        }
+
+        public void setDownloadOrigin(String downloadOrigin)
+        {
+            this.downloadOrigin = downloadOrigin;
         }
 
         public long getMaxJsonBytes()

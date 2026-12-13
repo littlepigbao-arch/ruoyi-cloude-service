@@ -9,6 +9,10 @@ spring:
         enabled: false
       discovery:
         enabled: false
+  servlet:
+    multipart:
+      # 与主配置一致：multipart 原样字节透传给 8848，本服务不解析表单
+      enabled: false
   sql:
     init:
       mode: always

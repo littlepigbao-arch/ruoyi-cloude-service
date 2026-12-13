@@ -3,10 +3,13 @@ package com.ruoyi.inventory.controller;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletResponse;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ruoyi.inventory.client.InventoryClient;
 import com.ruoyi.inventory.client.InventoryClientException;
+import com.ruoyi.inventory.client.InventoryPresignedDownload;
 import com.ruoyi.inventory.service.InventoryOwnershipException;
 import com.ruoyi.inventory.service.InventoryOwnershipService;
 import org.springframework.http.HttpHeaders;
@@ -50,12 +53,15 @@ public class InventoryController
 {
     private final InventoryClient client;
     private final InventoryOwnershipService ownership;
+    private final InventoryPresignedDownload presignedDownload;
     private final ObjectMapper mapper = new ObjectMapper();
 
-    public InventoryController(InventoryClient client, InventoryOwnershipService ownership)
+    public InventoryController(InventoryClient client, InventoryOwnershipService ownership,
+                               InventoryPresignedDownload presignedDownload)
     {
         this.client = client;
         this.ownership = ownership;
+        this.presignedDownload = presignedDownload;
     }
 
     // ---------------- 生成 ----------------
@@ -108,12 +114,13 @@ public class InventoryController
         return passthrough(client.exchange("POST", "/jobs/" + segment(jobId) + "/continue", null, null, null, false));
     }
 
-    /** 下载生成结果 ZIP（仅任务归属人；上游 302 → 透传 Location 给浏览器，200 → 直传字节）。 */
+    /** 下载生成结果 ZIP。 */
     @GetMapping("/jobs/{jobId}/download")
-    public ResponseEntity<byte[]> downloadJob(@PathVariable String jobId) throws InventoryClientException
+    public ResponseEntity<byte[]> downloadJob(@PathVariable String jobId, HttpServletResponse response)
+            throws IOException
     {
         ownership.requireOwner(segment(jobId), InventoryOwnershipService.KIND_JOB);
-        return passthrough(client.exchange("GET", "/jobs/" + segment(jobId) + "/download", null, null, null, true));
+        return download("/jobs/" + segment(jobId) + "/download", response, true);
     }
 
     // ---------------- 差异比较 ----------------
@@ -127,7 +134,7 @@ public class InventoryController
         byte[] body = readBody(request);
         InventoryClient.Result result = client.exchange("POST", "/comparisons", idempotencyKey,
                 request.getContentType(), body, false);
-        ResponseEntity<byte[]> response = passthrough(result);
+        ResponseEntity<byte[]> response = comparisonResponse(result);
         recordOnSuccess(response, result.body, "comparison_id", InventoryOwnershipService.KIND_COMPARISON);
         return response;
     }
@@ -137,16 +144,17 @@ public class InventoryController
     public ResponseEntity<byte[]> comparisonStatus(@PathVariable String comparisonId) throws InventoryClientException
     {
         ownership.requireOwner(segment(comparisonId), InventoryOwnershipService.KIND_COMPARISON);
-        return passthrough(client.exchange("GET", "/comparisons/" + segment(comparisonId), null, null, null, false));
+        return comparisonResponse(client.exchange("GET", "/comparisons/" + segment(comparisonId),
+                null, null, null, false));
     }
 
-    /** 下载比对报告（仅任务归属人；上游 302 → 透传 Location 给浏览器，200 → 直传字节）。 */
+    /** 下载比对报告。 */
     @GetMapping("/comparisons/{comparisonId}/download")
-    public ResponseEntity<byte[]> downloadComparison(@PathVariable String comparisonId) throws InventoryClientException
+    public ResponseEntity<byte[]> downloadComparison(@PathVariable String comparisonId, HttpServletResponse response)
+            throws IOException
     {
         ownership.requireOwner(segment(comparisonId), InventoryOwnershipService.KIND_COMPARISON);
-        return passthrough(
-                client.exchange("GET", "/comparisons/" + segment(comparisonId) + "/download", null, null, null, true));
+        return download("/comparisons/" + segment(comparisonId) + "/download", response, false);
     }
 
     // ---------------- 健康 ----------------
@@ -185,7 +193,7 @@ public class InventoryController
         return ResponseEntity.status(error.isForbidden() ? HttpStatus.FORBIDDEN : HttpStatus.SERVICE_UNAVAILABLE)
                 .contentType(MediaType.APPLICATION_JSON)
                 .header(HttpHeaders.CACHE_CONTROL, "no-store")
-                .body(payload.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                .body(payload.getBytes(StandardCharsets.UTF_8));
     }
 
     private static String jsonEscape(String text)
@@ -198,6 +206,31 @@ public class InventoryController
     }
 
     // ---------------- 内部 ----------------
+
+    private ResponseEntity<byte[]> download(String path, HttpServletResponse response, boolean allowBrowserRedirect)
+            throws IOException
+    {
+        InventoryClient.Result result = client.exchange("GET", path, null, null, null, true);
+        if (presignedDownload.writeIfEnabled(result.location, response))
+        {
+            // 存储文件已通过 Servlet 输出流写出。
+            return null;
+        }
+        return allowBrowserRedirect ? passthrough(result) : comparisonResponse(result);
+    }
+
+    private ResponseEntity<byte[]> comparisonResponse(InventoryClient.Result result)
+    {
+        if (result.location != null)
+        {
+            return ResponseEntity.status(HttpStatus.BAD_GATEWAY)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .header(HttpHeaders.CACHE_CONTROL, "no-store")
+                    .body("{\"code\":502,\"msg\":\"清册比对服务返回了无法在服务端处理的重定向\"}"
+                            .getBytes(StandardCharsets.UTF_8));
+        }
+        return passthroughDownload(result);
+    }
 
     /** 原样透传（JSON）：状态码 + Content-Type + 字节体。 */
     private ResponseEntity<byte[]> passthrough(InventoryClient.Result result)
