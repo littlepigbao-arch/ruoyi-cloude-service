@@ -3,14 +3,16 @@
 <mapper namespace="com.ruoyi.ai.mapper.WorkbookVersionMapper">
     <select id="selectMainBranch" resultType="java.util.HashMap">
         select branch_id branchId, workbook_id workbookId, branch_name branchName,
-               head_commit_id headCommitId, owner_user_id ownerUserId, visibility, status, version
+               head_commit_id headCommitId, owner_user_id ownerUserId, visibility, status, version,
+               created_time createdTime
         from ai_workbook_branch
         where workbook_id=#{workbookId} and owner_user_id=#{userId} and branch_name='main' and status='active'
         limit 1
     </select>
     <select id="selectBranch" resultType="java.util.HashMap">
         select branch_id branchId, workbook_id workbookId, branch_name branchName,
-               head_commit_id headCommitId, owner_user_id ownerUserId, visibility, status, version
+               head_commit_id headCommitId, owner_user_id ownerUserId, visibility, status, version,
+               created_time createdTime
         from ai_workbook_branch
         where workbook_id=#{workbookId} and branch_id=#{branchId} and owner_user_id=#{userId} and status='active'
     </select>
@@ -60,6 +62,29 @@
         from ai_workbook_commit c join ai_workbook w on w.workbook_id=c.workbook_id
         where c.workbook_id=#{workbookId} and c.commit_id=#{commitId} and w.user_id=#{userId}
     </select>
+    <select id="selectCommitById" resultType="java.util.HashMap">
+        select commit_id commitId, workbook_id workbookId, branch_id branchId, commit_no commitNo,
+               commit_message commitMessage, snapshot_id snapshotId, created_time createdTime
+        from ai_workbook_commit
+        where commit_id=#{commitId}
+        limit 1
+    </select>
+    <select id="selectInitCommit" resultType="java.util.HashMap">
+        select commit_id commitId, workbook_id workbookId, branch_id branchId, commit_no commitNo,
+               commit_message commitMessage, operation_id operationId, after_hash afterHash,
+               snapshot_id snapshotId, created_time createdTime
+        from ai_workbook_commit
+        where workbook_id=#{workbookId} and branch_id=#{branchId}
+          and (commit_no=1 or commit_message='初始化工作簿')
+        order by case when commit_no=1 then 0 else 1 end, commit_no, created_time
+        limit 1
+    </select>
+    <select id="selectInitCommitCreatedTime" resultType="java.util.Date">
+        select min(created_time)
+        from ai_workbook_commit
+        where workbook_id=#{workbookId} and branch_id=#{branchId}
+          and (commit_no=1 or commit_message='初始化工作簿')
+    </select>
     <select id="selectCommits" resultType="java.util.HashMap">
         select c.commit_id commitId, c.branch_id branchId, c.parent_commit_id parentCommitId,
                c.commit_no commitNo, c.commit_message commitMessage, c.source, c.author_name authorName,
@@ -91,6 +116,12 @@
                s.content_hash contentHash, s.codec, s.created_time createdTime
         from ai_workbook_snapshot s join ai_workbook w on w.workbook_id=s.workbook_id
         where s.workbook_id=#{workbookId} and s.commit_id=#{commitId} and w.user_id=#{userId}
+    </select>
+    <select id="selectSnapshotByCommitId" resultType="java.util.HashMap">
+        select snapshot_id snapshotId, workbook_id workbookId, commit_id commitId
+        from ai_workbook_snapshot
+        where commit_id=#{commitId}
+        limit 1
     </select>
     <update id="updateBranchHead">
         update ai_workbook_branch set head_commit_id=#{headCommitId}, version=version+1, update_time=now(3)

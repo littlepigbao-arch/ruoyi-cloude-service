@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.*;
 import com.ruoyi.ai.agent.data.DatasetReader;
 import com.ruoyi.ai.agent.data.DatasetService;
+import com.ruoyi.ai.agent.data.WorkbookQueryService;
 import org.springframework.stereotype.Component;
 import java.math.*;
 import java.util.*;
@@ -22,11 +23,25 @@ public class AgentTools {
     public AgentTools(AgentStore store) { this.store = store; this.datasets = new DatasetService(store); this.reader = datasets.reader(); }
     public static int col(String s) { int c = 0; for (char ch : s.toCharArray()) c = c * 26 + ch - 'A' + 1; return c - 1; }
     public static int[] range(String a1) {
+        int[] range = parseA1(a1);
+        require((long)(range[2]-range[0]+1)*(range[3]-range[1]+1) <= MAX_CELLS, "范围无效或超过20万单元格预算");
+        return range;
+    }
+
+    /**
+     * 授权范围解析：与 range 相同的 A1 语法/坐标上限，但**不做操作量预算**。
+     * 授权边界是安全边界，不是一次操作允许写入的单元格数；操作量仍由 WriteManifest.MAX_WRITE_CELLS 等限制。
+     */
+    public static int[] scopeRange(String a1) {
+        return parseA1(a1);
+    }
+
+    private static int[] parseA1(String a1) {
         Matcher m = A1.matcher(a1); require(m.matches(), "区域必须是有限A1范围");
         int r = Integer.parseInt(m.group(2)) - 1, c = col(m.group(1));
         int er = m.group(4) == null ? r : Integer.parseInt(m.group(4)) - 1, ec = m.group(3) == null ? c : col(m.group(3));
-        require(er >= r && ec >= c && er < 1000000 && ec < 16384 && (long)(er-r+1)*(ec-c+1) <= MAX_CELLS, "范围无效或超过20万单元格预算");
-        return new int[]{r,c,er,ec};
+        require(er >= r && ec >= c && er < 1000000 && ec < 16384, "范围无效或超过20万单元格预算");
+        return new int[]{r, c, er, ec};
     }
     public static ObjectNode sheet(JsonNode snapshot, String id) {
         JsonNode s = snapshot.path("sheets").path(id); require(s.isObject(), "Sheet不存在: " + id); return (ObjectNode)s;
@@ -69,6 +84,13 @@ public class AgentTools {
             case "inspect_sheet": result = inspect(sheet(snapshot,text(args,"sheetId"))); break;
             case "read_range": result = read(sheet(snapshot,text(args,"sheetId")),range(text(args,"range"))); break;
             case "read_display": result = ReadDisplayTools.execute(snapshot,run,args); break;
+            case "query_rows": result = WorkbookQueryService.execute(snapshot,run.path("revision").asText(),args,new WorkbookQueryService.Budget()); break;
+            case "extract_scalar": result = ScalarTools.extract(args.path("source"),text(args,"select"),run.path("revision").asText()); break;
+            case "compute_scalar": result = ScalarTools.compute(args); break;
+            case ScalarTools.COUNT_DISTINCT_TOOL:
+                int count = WorkbookQueryService.countDistinct(snapshot, args, new WorkbookQueryService.Budget());
+                result = obj().put("kind", ScalarTools.COUNT_DISTINCT_TOOL).put("value", count);
+                break;
             case "build_dataset": result = datasets.buildDataset(snapshot,args); break;
             case "aggregate_table": result = datasets.aggregateTable(run,args); break;
             case "join_tables": result = datasets.joinTables(run,args); break;
@@ -80,8 +102,34 @@ public class AgentTools {
         require(!"check_data_quality".equals(tool)||result.path("errors").asInt()==0,"RESULT_UNKNOWN: 数据质量检查存在违规，不能标记通过");
         boolean datasetTool=Arrays.asList("build_dataset","aggregate_table","join_tables","derive_columns").contains(tool);
         String id = datasetTool?store.artifact(run,result,resultLineage(run,tool,args,snapshot)):store.artifact(run,result);
-        ObjectNode out = obj().put("resultRef",id).put("sourceRevision",run.path("revision").asText()).put("truncated",false).put("validation","PASSED");
-        out.set("dataSummary",summary(result)); return out;
+        return envelope(id,run.path("revision").asText(),tool,result);
+    }
+    /**
+     * 工具输出信封（阶段 3 抽出为纯函数，供运行期与离线链接测试共用）。
+     * 标量工具额外带 {@code $scalar}：运行期据此把 outputs[stepId]
+     * 登记为标量本身，使后续 {@code {"$step":"Ex"}} 解析出数值而不是整个信封。
+     */
+    static ObjectNode envelope(String id,String revision,String tool,JsonNode result){
+        ObjectNode out = obj().put("resultRef",id).put("sourceRevision",revision).put("truncated",false).put("validation","PASSED");
+        if("query_rows".equals(tool))out.set("dataSummary",querySummary(result));
+        else if(ScalarTools.isScalarResult(result))out.set("dataSummary",result.deepCopy());
+        else out.set("dataSummary",summary(result));
+        if(ScalarTools.isScalarResult(result))out.set(ScalarTools.SCALAR_FIELD,ScalarTools.valueOf(result));
+        return out;
+    }
+    /** query_rows 的有界摘要：保留命中页、总数、完整性与来源，供 replanning/阶段 3 提取使用。 */
+    private static ObjectNode querySummary(JsonNode result){
+        ObjectNode summary=obj();
+        summary.put("status",result.path("status").asText());
+        summary.put("complete",result.path("complete").asBoolean(false));
+        summary.set("reason",result.path("reason").deepCopy());
+        summary.set("totals",result.path("totals").deepCopy());
+        summary.set("pages",result.path("pages").deepCopy());
+        summary.set("source",result.path("source").deepCopy());
+        summary.set("query",result.path("query").deepCopy());
+        summary.set("hits",result.path("hits").deepCopy());
+        summary.set("warnings",result.path("warnings").deepCopy());
+        return summary;
     }
     private JsonNode data(ObjectNode run, JsonNode reference) {
         return reader.dataset(run, reference);

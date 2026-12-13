@@ -1,6 +1,10 @@
 package com.ruoyi.ai.service.impl;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.ruoyi.ai.agent.AgentJson;
+import com.ruoyi.ai.agent.data.WorkbookQueryService;
 import com.ruoyi.ai.domain.AiConversation;
 import com.ruoyi.ai.domain.AiMessage;
 import com.ruoyi.ai.domain.dto.ChatRequest;
@@ -24,11 +28,14 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+
+import static com.ruoyi.ai.agent.AgentJson.obj;
 
 /**
  * AI 表格助手聊天服务实现
@@ -62,6 +69,17 @@ public class AiChatServiceImpl implements AiChatService
 
     @Autowired
     private com.ruoyi.ai.agent.ControlledWriteService controlledWrites;
+
+    /** 阶段 2A：只读查询来源（服务端可信快照）。可选注入，缺失时查询请求会如实回退。 */
+    @Autowired(required = false)
+    private com.ruoyi.ai.agent.AgentRunService agentRuns;
+
+    /** 普通聊天查询预算，沿用内核默认值，可用配置覆盖。 */
+    @org.springframework.beans.factory.annotation.Value("${ai.chat.query-max-cells:2000000}")
+    private long queryMaxCells;
+
+    @org.springframework.beans.factory.annotation.Value("${ai.chat.query-timeout-ms:3000}")
+    private long queryTimeoutMs;
 
     private final ObjectMapper mapper = new ObjectMapper();
 
@@ -139,7 +157,7 @@ public class AiChatServiceImpl implements AiChatService
         List<Map<String, String>> messages;
         try
         {
-            messages = promptBuilder.buildMessages(req, dbHistory, controlledWrites.formatActionsEnabled(), controlledWrites.filterActionsEnabled(), controlledWrites.formulaActionsEnabled(), controlledWrites.mergeActionsEnabled(), controlledWrites.structureActionsEnabled(), controlledWrites.sheetActionsEnabled(), controlledWrites.sheetRenameActionsEnabled(), controlledWrites.sheetCopyActionsEnabled(), controlledWrites.sheetDeleteActionsEnabled());
+            messages = promptBuilder.withQueryContract(promptBuilder.buildMessages(req, dbHistory, controlledWrites.formatActionsEnabled(), controlledWrites.filterActionsEnabled(), controlledWrites.formulaActionsEnabled(), controlledWrites.mergeActionsEnabled(), controlledWrites.structureActionsEnabled(), controlledWrites.sheetActionsEnabled(), controlledWrites.sheetRenameActionsEnabled(), controlledWrites.sheetCopyActionsEnabled(), controlledWrites.sheetDeleteActionsEnabled()));
         }
         catch (Exception e)
         {
@@ -164,32 +182,41 @@ public class AiChatServiceImpl implements AiChatService
             return R.fail(SERVICE_UNAVAILABLE, "AI 服务暂时不可用");
         }
 
-        // 6. 解析模型输出为 ChatResponse（含 JSON 修复兜底，避免大输出被截断后直接 503）
+        String firstContent = llmResp.getContent() == null ? "" : llmResp.getContent().trim();
+
+        // 6. 有界两段式：第一段只输出 {"query":{...}} 时，服务端执行一次真实查询，再二次调用模型生成回答。
         ChatResponse chatResp;
-        try
+        String executionMode = null;
+        JsonNode querySpec = queryNode(parseJsonTree(firstContent));
+        if (querySpec != null)
         {
-            String content = llmResp.getContent() == null ? "" : llmResp.getContent().trim();
-            chatResp = parseChatResponse(content);
-            if (chatResp.getReply() == null || chatResp.getReply().trim().isEmpty())
-            {
-                chatResp.setReply(content.length() > 200 ? content.substring(0, 200) + "..." : content);
-            }
+            chatResp = answerWithQuery(req, userId, messages, firstContent, querySpec);
         }
-        catch (Exception e)
+        else
         {
-            log.error("[AiChat] 解析模型输出失败: {}", e.getMessage());
-            return R.fail(SERVICE_UNAVAILABLE, "AI 服务暂时不可用");
+            try
+            {
+                chatResp = parseChatResponse(firstContent);
+                if (chatResp.getReply() == null || chatResp.getReply().trim().isEmpty())
+                {
+                    chatResp.setReply(firstContent.length() > 200 ? firstContent.substring(0, 200) + "..." : firstContent);
+                }
+            }
+            catch (Exception e)
+            {
+                log.error("[AiChat] 解析模型输出失败: {}", e.getMessage());
+                return R.fail(SERVICE_UNAVAILABLE, "AI 服务暂时不可用");
+            }
+            try {
+                executionMode = com.ruoyi.ai.agent.WriteManifest.checkChatTransport(
+                    mapper.valueToTree(chatResp.getActions()==null?java.util.Collections.emptyList():chatResp.getActions()),
+                    mapper.valueToTree(req.getClientMeta()), controlledWrites.enabled(), controlledWrites.formatActionsEnabled(), controlledWrites.filterActionsEnabled(), controlledWrites.formulaActionsEnabled(), controlledWrites.mergeActionsEnabled(), controlledWrites.structureActionsEnabled(), controlledWrites.sheetActionsEnabled(), controlledWrites.sheetRenameActionsEnabled(), controlledWrites.sheetCopyActionsEnabled(), controlledWrites.sheetDeleteActionsEnabled());
+            } catch (IllegalArgumentException unsupported) { return R.fail(409, unsupported.getMessage()); }
+            try { normalizeActionTargets(chatResp, req); }
+            catch (IllegalArgumentException invalidTarget) { return R.fail(422, invalidTarget.getMessage()); }
         }
 
         chatResp.setConversationId(conversationId);
-        String executionMode;
-        try {
-            executionMode = com.ruoyi.ai.agent.WriteManifest.checkChatTransport(
-                mapper.valueToTree(chatResp.getActions()==null?java.util.Collections.emptyList():chatResp.getActions()),
-                mapper.valueToTree(req.getClientMeta()), controlledWrites.enabled(), controlledWrites.formatActionsEnabled(), controlledWrites.filterActionsEnabled(), controlledWrites.formulaActionsEnabled(), controlledWrites.mergeActionsEnabled(), controlledWrites.structureActionsEnabled(), controlledWrites.sheetActionsEnabled(), controlledWrites.sheetRenameActionsEnabled(), controlledWrites.sheetCopyActionsEnabled(), controlledWrites.sheetDeleteActionsEnabled());
-        } catch (IllegalArgumentException unsupported) { return R.fail(409, unsupported.getMessage()); }
-        try { normalizeActionTargets(chatResp, req); }
-        catch (IllegalArgumentException invalidTarget) { return R.fail(422, invalidTarget.getMessage()); }
 
         // 7. 持久化助手消息（含 actions JSON 字符串）
         AiMessage assistantMsg = new AiMessage();
@@ -218,6 +245,40 @@ public class AiChatServiceImpl implements AiChatService
     }
 
     /**
+     * P1-3：普通聊天只读分页查询。鉴权/属主统一 P1-1 错误；不调用模型、不写工作簿/草稿；
+     * spec 非法与 cursor 失效均 409，cursor 原因原样透出内核消息。
+     */
+    @Override
+    public R<ObjectNode> query(Long workbookId, JsonNode spec)
+    {
+        Long userId;
+        try { userId = SecurityUtils.getUserId(); }
+        catch (Throwable e) { return R.fail(SERVICE_UNAVAILABLE, "未登录或登录已过期"); }
+        if (userId == null) return R.fail(SERVICE_UNAVAILABLE, "未登录或登录已过期");
+        if (workbookId == null) return R.fail(409, com.ruoyi.ai.agent.AgentRunService.WORKBOOK_UNAVAILABLE);
+        ObjectNode source;
+        try { source = agentRuns == null ? null : agentRuns.readOnlySnapshot(workbookId, userId); }
+        catch (IllegalArgumentException unavailable) { return R.fail(409, unavailable.getMessage()); }
+        if (source == null) return R.fail(SERVICE_UNAVAILABLE, "服务端只读查询未启用");
+        try
+        {
+            return R.ok(executeQueryPage(source.path("snapshot"), source.path("revision").asText(), spec, queryMaxCells, queryTimeoutMs));
+        }
+        catch (IllegalArgumentException invalid)
+        {
+            String message = invalid.getMessage() == null ? "QUERY_SPEC_INVALID: 查询条件无效" : invalid.getMessage();
+            return R.fail(409, message);
+        }
+    }
+
+    /** 分页逻辑的离线可测入口：与 /ai/chat/query 使用同一内核与有界结果裁剪。 */
+    static ObjectNode executeQueryPage(JsonNode snapshot, String sourceRevision, JsonNode spec, long maxCells, long timeoutMs)
+    {
+        return boundedQueryResult(WorkbookQueryService.execute(snapshot, sourceRevision, spec,
+            new WorkbookQueryService.Budget(maxCells, timeoutMs)));
+    }
+
+    /**
      * 兼容旧 Prompt/模型输出：未提供 V2 target 时只允许落到当前活动 Sheet，
      * 并在返回前补齐稳定 sheetId，避免前端仅按名称或 range 前缀猜测目标。
      */
@@ -228,6 +289,190 @@ public class AiChatServiceImpl implements AiChatService
         {
             com.ruoyi.ai.service.ActionTargetValidator.normalize(action, request.getContext());
         }
+    }
+
+    /**
+     * 阶段 2A（决策一）：普通聊天有界两段式。最多执行一次真实查询；查询未完成时必须显式说明；
+     * 第二段模型失败时如实返回已查到的结果，不吞掉查询结果。
+     */
+    private ChatResponse answerWithQuery(ChatRequest req, Long userId, List<Map<String, String>> firstMessages,
+                                         String firstContent, JsonNode querySpec)
+    {
+        ChatResponse out = new ChatResponse();
+        out.setNeedFeedback(false);
+        out.setActions(new ArrayList<>());
+        Long workbookId = req.getContext() == null ? null : req.getContext().getWorkbookId();
+        String failure = null;
+        ObjectNode source = null;
+        if (workbookId == null) failure = "缺少工作簿上下文，无法确定查询来源";
+        else if (agentRuns == null) failure = "服务端只读查询未启用";
+        if (failure == null)
+        {
+            try { source = agentRuns.readOnlySnapshot(workbookId, userId); }
+            catch (RuntimeException unreadable)
+            {
+                log.warn("[AiChat] 读取查询来源失败: {}", unreadable.getMessage());
+                failure = unreadable.getMessage() == null ? "读取服务端快照失败" : unreadable.getMessage();
+            }
+        }
+        if (failure != null)
+        {
+            ObjectNode rejected = obj().put("status", "REJECTED").put("complete", false).put("reason", failure);
+            out.setQueryResult(rejected);
+            out.setReply("查询未执行：" + failure + "。请补充工作簿上下文，或直接描述需要的列与条件。");
+            return out;
+        }
+        ObjectNode kernel;
+        Long clientBranch = req.getBranchId();
+        if (clientBranch != null && clientBranch.longValue() != source.path("branchId").asLong())
+        {
+            String reason = "客户端分支与服务器当前分支不一致，查询未执行";
+            ObjectNode rejected = obj().put("status", "REJECTED").put("complete", false).put("reason", reason);
+            out.setQueryResult(rejected);
+            out.setReply("查询未执行：" + reason + "。请重新打开当前分支后再试。");
+            return out;
+        }
+        try
+        {
+            kernel = WorkbookQueryService.execute(source.path("snapshot"), source.path("revision").asText(), querySpec,
+                new WorkbookQueryService.Budget(queryMaxCells, queryTimeoutMs));
+        }
+        catch (IllegalArgumentException invalid)
+        {
+            String reason = invalid.getMessage() == null ? "查询条件无效" : invalid.getMessage();
+            ObjectNode rejected = obj().put("status", "REJECTED").put("complete", false).put("reason", reason);
+            out.setQueryResult(rejected);
+            out.setReply("查询未执行：服务端未接受该查询条件（" + reason + "）。请按契约重新描述条件后再试。");
+            return out;
+        }
+        ObjectNode bounded = boundedQueryResult(kernel);
+        out.setQueryResult(bounded);
+        String clientLoaded = req.getLoadedRevision();
+        boolean clientDeclared = clientLoaded != null && !clientLoaded.trim().isEmpty();
+        boolean versionMismatch = clientDeclared && !clientLoaded.trim().equals(source.path("loadedRevision").asText());
+        if (clientDeclared && bounded.get("source") instanceof ObjectNode)
+        {
+            ObjectNode sourceInfo = (ObjectNode) bounded.get("source");
+            sourceInfo.put("clientLoadedRevision", clientLoaded.trim());
+            sourceInfo.put("versionMatch", !versionMismatch);
+        }
+        String reply;
+        try
+        {
+            LlmResponse second = llmClient.chat(queryAnswerMessages(firstMessages, firstContent, bounded));
+            String secondContent = second.getContent() == null ? "" : second.getContent().trim();
+            ChatResponse parsed = parseChatResponse(secondContent);
+            reply = parsed.getReply() == null ? "" : parsed.getReply().trim();
+            // 模型在第二段又要求查询时不执行第二次查询，改用确定性摘要兜底。
+            if (reply.isEmpty() || queryNode(parseJsonTree(secondContent)) != null)
+            {
+                reply = deterministicQueryReply(bounded);
+            }
+        }
+        catch (Exception secondFailure)
+        {
+            String why = secondFailure.getMessage() == null ? secondFailure.getClass().getSimpleName() : secondFailure.getMessage();
+            reply = "已按条件执行查询，命中 " + bounded.path("totals").path("matched").asLong() + " 条"
+                + (bounded.path("complete").asBoolean() ? "" : "（查询未完成：" + bounded.path("reason").asText() + "）")
+                + "；但回答生成失败：" + why + "。以上查询结果已随响应返回。";
+        }
+        if (!bounded.path("complete").asBoolean())
+        {
+            reply = "查询未完成：" + bounded.path("reason").asText() + "。\n" + reply;
+        }
+        if (versionMismatch)
+        {
+            reply = reply + "\n\n（注意：查询结果基于服务器版本 " + source.path("revision").asText()
+                + "，页面加载的版本 " + clientLoaded.trim() + " 可能已过期。）";
+        }
+        out.setReply(reply);
+        return out;
+    }
+
+    /** 第一段输出里的合法 query 对象；不存在或不是对象时返回 null（走原普通回答路径）。 */
+    static JsonNode queryNode(JsonNode tree)
+    {
+        if (tree == null || !tree.isObject()) return null;
+        JsonNode query = tree.get("query");
+        return query != null && query.isObject() ? query : null;
+    }
+
+    /** 宽容解析：去 markdown 围栏后取最外层 JSON 对象；失败返回 null，不影响原兜底路径。 */
+    static JsonNode parseJsonTree(String content)
+    {
+        if (content == null) return null;
+        String text = content.trim()
+            .replaceAll("(?s)^```[a-zA-Z]*\\s*", "")
+            .replaceAll("(?s)\\s*```$", "")
+            .trim();
+        int start = text.indexOf('{');
+        int end = text.lastIndexOf('}');
+        if (start < 0 || end < start) return null;
+        try { return AgentJson.JSON.readTree(text.substring(start, end + 1)); }
+        catch (Exception invalid) { return null; }
+    }
+
+    /** 回前端/喂模型的有界结果：不包含 sheets 覆盖明细，hits 只有当前页。 */
+    static ObjectNode boundedQueryResult(JsonNode kernel)
+    {
+        ObjectNode out = obj();
+        out.put("status", kernel.path("status").asText());
+        out.put("complete", kernel.path("complete").asBoolean(false));
+        out.set("reason", kernel.path("reason").deepCopy());
+        out.set("query", kernel.path("query").deepCopy());
+        out.set("source", kernel.path("source").deepCopy());
+        out.set("rules", kernel.path("rules").deepCopy());
+        out.set("totals", kernel.path("totals").deepCopy());
+        out.set("pages", kernel.path("pages").deepCopy());
+        out.set("hits", kernel.path("hits").deepCopy());
+        out.set("warnings", kernel.path("warnings").deepCopy());
+        return out;
+    }
+
+    /** 第二段 messages：保留第一段上下文 + 第一段原始 query 输出 + 查询结果 + 禁止再次查询的规则。 */
+    static List<Map<String, String>> queryAnswerMessages(List<Map<String, String>> firstMessages,
+                                                         String firstContent, ObjectNode bounded)
+    {
+        List<Map<String, String>> messages = new ArrayList<>(firstMessages);
+        Map<String, String> assistant = new HashMap<>(2);
+        assistant.put("role", "assistant");
+        assistant.put("content", firstContent);
+        messages.add(assistant);
+        Map<String, String> rules = new HashMap<>(2);
+        rules.put("role", "system");
+        rules.put("content", PromptBuilder.QUERY_ANSWER_SYSTEM);
+        messages.add(rules);
+        Map<String, String> result = new HashMap<>(2);
+        result.put("role", "user");
+        result.put("content", "服务端已按条件执行查询，结果（JSON）如下：\n" + bounded.toString()
+            + "\n\n请基于该结果回答我最初的问题。只允许使用该结果与上文已有信息，不得再次请求查询，不得编造数据。");
+        messages.add(result);
+        return messages;
+    }
+
+    /** 第二段模型不可用/重复请求查询时的确定性回退摘要。 */
+    static String deterministicQueryReply(ObjectNode bounded)
+    {
+        StringBuilder sb = new StringBuilder();
+        boolean complete = bounded.path("complete").asBoolean(false);
+        sb.append(complete ? "查询完成" : "查询未完成")
+            .append("：命中 ").append(bounded.path("totals").path("matched").asLong()).append(" 条");
+        if (!complete) sb.append("（原因：").append(bounded.path("reason").asText()).append("）");
+        sb.append("。");
+        int shown = 0;
+        for (JsonNode hit : bounded.path("hits"))
+        {
+            if (shown >= 10)
+            {
+                sb.append("\n…（仅显示前 10 条）");
+                break;
+            }
+            shown++;
+            sb.append("\n- ").append(hit.path("sheetName").asText()).append("!").append(hit.path("address").asText())
+                .append(" = ").append(hit.path("matchedValue").asText());
+        }
+        if (shown == 0 && complete) sb.append("\n没有命中记录。");
+        return sb.toString();
     }
 
     @Override

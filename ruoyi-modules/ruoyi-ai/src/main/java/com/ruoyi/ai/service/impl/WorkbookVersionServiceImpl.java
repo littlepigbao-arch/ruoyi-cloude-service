@@ -1,6 +1,9 @@
 package com.ruoyi.ai.service.impl;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ruoyi.ai.agent.AgentRunService;
+import com.ruoyi.ai.agent.BranchResolution;
+import com.ruoyi.ai.agent.BranchLineage;
 import com.ruoyi.ai.domain.AiWorkbook;
 import com.ruoyi.ai.domain.dto.CommitRequest;
 import com.ruoyi.ai.domain.dto.BranchRequest;
@@ -16,6 +19,8 @@ import com.ruoyi.common.security.utils.SecurityUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -28,6 +33,7 @@ import java.util.UUID;
 public class WorkbookVersionServiceImpl implements WorkbookVersionService
 {
     private static final String ACTION_SCHEMA_VERSION = "2.0";
+    private static final Logger log = LoggerFactory.getLogger(WorkbookVersionServiceImpl.class);
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     @Autowired
@@ -43,8 +49,40 @@ public class WorkbookVersionServiceImpl implements WorkbookVersionService
     @Transactional(rollbackFor = Exception.class)
     public void initializeWorkbook(AiWorkbook workbook, Long userId, String username)
     {
-        if (versionMapper.selectMainBranch(workbook.getWorkbookId(), userId) != null) return;
         if (workbook.getContent() == null) workbook.setContent("{}");
+        if (workbook.getCreateTime() == null)
+        {
+            // A2：不在内存里猜 create_time；必须使用 DB now(3) 的实际值（A3 标记也依赖它）。
+            AiWorkbook persisted = workbookMapper.selectById(workbook.getWorkbookId(), userId);
+            if (persisted == null) throw new IllegalArgumentException(BranchLineage.MISMATCH);
+            workbook = persisted;
+        }
+        Map<String, Object> main = versionMapper.selectMainBranch(workbook.getWorkbookId(), userId);
+        if (main != null)
+        {
+            AiWorkbook lineageBook = workbook;
+            if (lineageBook.getCreateTime() == null)
+            {
+                // save 新建时对象上的 create_time 尚未回填；血缘校验必须使用 DB 中的创建时间。
+                lineageBook = workbookMapper.selectById(workbook.getWorkbookId(), userId);
+                if (lineageBook == null) throw new IllegalArgumentException(BranchLineage.MISMATCH);
+            }
+            BranchLineage.require(lineageBook, userId, main, lineageLookup());
+            boolean initialPointer = workbook.getCurrentBranchId() == null
+                || workbook.getVersion() == null || workbook.getVersion() == 0L;
+            if (initialPointer)
+            {
+                String content = workbook.getContent();
+                String hash = ContentHashUtils.sha256(content);
+                int updated = workbookMapper.updateVersionPointers(workbook.getWorkbookId(), userId,
+                    longValue(main.get("branchId")), stringValue(main.get("headCommitId")), content, hash, username);
+                if (updated != 1) throw new IllegalStateException("工作簿版本指针修复失败，事务回滚");
+                workbook.setCurrentBranchId(longValue(main.get("branchId")));
+                workbook.setContentHash(hash);
+                workbook.setVersion(workbook.getVersion() == null ? 1L : workbook.getVersion() + 1L);
+            }
+            return;
+        }
         Map<String, Object> branch = new HashMap<>();
         branch.put("workbookId", workbook.getWorkbookId());
         branch.put("branchName", "main");
@@ -52,7 +90,7 @@ public class WorkbookVersionServiceImpl implements WorkbookVersionService
         branch.put("ownerUserId", userId);
         versionMapper.insertBranch(branch);
 
-        String operationId = "init-" + UUID.randomUUID().toString();
+        String operationId = "init:" + workbook.getWorkbookId() + ":" + workbook.getCreateTime().getTime();
         createCommit(workbook, branch, "初始化工作簿", operationId, "system",
                 "[]", "[]", null, "{}", "[]", "{}", "{}", userId, username, 0L);
     }
@@ -62,7 +100,7 @@ public class WorkbookVersionServiceImpl implements WorkbookVersionService
     public R<Map<String, Object>> status(Long workbookId)
     {
         Auth auth = authWorkbook(workbookId);
-        if (auth.error != null) return R.fail(auth.error);
+        if (auth.error != null) return R.fail(auth.code, auth.error);
         Map<String, Object> branch = resolveBranch(workbookId, auth.workbook.getCurrentBranchId(), auth.userId);
         if (branch == null)
         {
@@ -96,19 +134,22 @@ public class WorkbookVersionServiceImpl implements WorkbookVersionService
     public R<Map<String, Object>> saveWorkingState(Long workbookId, WorkingStateRequest request)
     {
         Auth auth = authWorkbook(workbookId);
-        if (auth.error != null) return R.fail(auth.error);
+        if (auth.error != null) return R.fail(auth.code, auth.error);
         agentWriteGuard.manual(workbookId, auth.userId);
         if (request == null || request.getContent() == null) return R.fail("工作草稿内容不能为空");
         try {
             com.fasterxml.jackson.databind.JsonNode snapshot = objectMapper.reader().with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(request.getContent());
             if (snapshot == null || !snapshot.isObject()) return R.fail(422, "工作草稿必须是有效 JSON 对象");
         } catch (Exception invalid) { return R.fail(422, "工作草稿 JSON 不完整或含多余内容"); }
-        if (request.getBranchId() == null || !request.getBranchId().equals(auth.workbook.getCurrentBranchId())) return R.fail(409, "草稿保存必须指定当前活动分支，请重新核实");
-        Map<String, Object> branch = resolveBranch(workbookId, request.getBranchId(), auth.userId);
+        Long active;
+        try { active = activeBranchId(auth.workbook, auth.userId); }
+        catch (IllegalArgumentException branchInvalid) { return branchError(branchInvalid); }
+        if (request.getBranchId() == null || !request.getBranchId().equals(active)) return R.fail(409, "草稿保存必须指定当前活动分支，请重新核实");
+        Map<String, Object> branch = resolveBranch(workbookId, active, auth.userId);
         if (branch == null) return R.fail("分支不存在或无权访问");
-        branch = versionMapper.selectBranchForUpdate(workbookId, longValue(branch.get("branchId")), auth.userId);
+        branch = versionMapper.selectBranchForUpdate(workbookId, active, auth.userId);
         if (branch == null) return R.fail("分支不存在或无权访问");
-        Map<String, Object> previousDraft = versionMapper.selectWorkingStateForUpdate(workbookId, longValue(branch.get("branchId")), auth.userId);
+        Map<String, Object> previousDraft = versionMapper.selectWorkingStateForUpdate(workbookId, active, auth.userId);
         if (previousDraft != null && !ContentHashUtils.sha256(stringValue(previousDraft.get("content"))).equals(stringValue(previousDraft.get("contentHash")))) return R.fail(422, "已有草稿完整性校验失败");
         if (previousDraft != null && !equalsNullable(stringValue(previousDraft.get("baseCommitId")), stringValue(branch.get("headCommitId")))) return R.fail(409, "已有草稿基线与 HEAD 不一致，请先核实");
         Long draftVersion = previousDraft == null ? -1L : longValue(previousDraft.get("version"));
@@ -159,14 +200,17 @@ public class WorkbookVersionServiceImpl implements WorkbookVersionService
     @Override
     @Transactional(rollbackFor = Exception.class)
     public R<Void> deleteWorkingState(Long workbookId,com.ruoyi.ai.domain.dto.DraftDeleteRequest request) {
-        Auth auth=authWorkbook(workbookId);if(auth.error!=null)return R.fail(auth.error);
+        Auth auth=authWorkbook(workbookId);if(auth.error!=null)return R.fail(auth.code, auth.error);
         agentWriteGuard.manual(workbookId,auth.userId);
         if(request==null || !Boolean.TRUE.equals(request.getConfirmed()) || request.getBranchId()==null || request.getBaseVersion()==null)return R.fail(409,"丢弃需要明确确认和实际加载的分支/草稿版本");
-        if(!request.getBranchId().equals(auth.workbook.getCurrentBranchId()))return R.fail(409,"活动分支已变化，未丢弃草稿");
-        Map<String,Object> branch=versionMapper.selectBranchForUpdate(workbookId,request.getBranchId(),auth.userId);
+        Long active;
+        try { active = activeBranchId(auth.workbook, auth.userId); }
+        catch (IllegalArgumentException branchInvalid) { return branchError(branchInvalid); }
+        if(!request.getBranchId().equals(active))return R.fail(409,"活动分支已变化，未丢弃草稿");
+        Map<String,Object> branch=versionMapper.selectBranchForUpdate(workbookId,active,auth.userId);
         if(branch==null)return R.fail("分支不存在或无权访问");
         if(!request.getBaseVersion().equals(longValue(branch.get("version"))) || !equalsNullable(request.getBaseCommitId(),stringValue(branch.get("headCommitId"))))return R.fail(409,"HEAD 已变化，未丢弃草稿");
-        Map<String,Object> draft=versionMapper.selectWorkingStateForUpdate(workbookId,request.getBranchId(),auth.userId);
+        Map<String,Object> draft=versionMapper.selectWorkingStateForUpdate(workbookId,active,auth.userId);
         String error=draftBindingError(auth.workbook,draft,request.getExpectedDraftVersion(),request.getLoadedRevision());if(error!=null)return R.fail(409,error);
         if(draft==null)return R.ok();
         Map<String,Object> head=versionMapper.selectSnapshotByCommit(workbookId,stringValue(branch.get("headCommitId")),auth.userId);
@@ -176,10 +220,10 @@ public class WorkbookVersionServiceImpl implements WorkbookVersionService
         // Advance the branch generation even though HEAD is unchanged. Draft rows
         // restart at version zero after recreation; old requests must not match
         // a later draft with the same content and version.
-        if(versionMapper.updateBranchHead(workbookId,request.getBranchId(),auth.userId,request.getBaseVersion(),stringValue(branch.get("headCommitId")))!=1)return R.fail(409,"分支已经变化，未丢弃");
-        Map<String,Object> binding=new HashMap<>();binding.put("workbookId",workbookId);binding.put("branchId",request.getBranchId());binding.put("userId",auth.userId);binding.put("expectedDraftVersion",request.getExpectedDraftVersion());binding.put("loadedRevision",request.getLoadedRevision());
+        if(versionMapper.updateBranchHead(workbookId,active,auth.userId,request.getBaseVersion(),stringValue(branch.get("headCommitId")))!=1)return R.fail(409,"分支已经变化，未丢弃");
+        Map<String,Object> binding=new HashMap<>();binding.put("workbookId",workbookId);binding.put("branchId",active);binding.put("userId",auth.userId);binding.put("expectedDraftVersion",request.getExpectedDraftVersion());binding.put("loadedRevision",request.getLoadedRevision());
         if(versionMapper.deleteWorkingStateCas(binding)!=1)throw new IllegalStateException("草稿已经变化，丢弃事务回滚");
-        if(workbookMapper.updateVersionPointers(workbookId,auth.userId,request.getBranchId(),stringValue(branch.get("headCommitId")),content,hash,auth.username)!=1)throw new IllegalStateException("丢弃后的 HEAD 恢复失败，事务回滚");
+        if(workbookMapper.updateVersionPointers(workbookId,auth.userId,active,stringValue(branch.get("headCommitId")),content,hash,auth.username)!=1)throw new IllegalStateException("丢弃后的 HEAD 恢复失败，事务回滚");
         return R.ok();
     }
 
@@ -188,12 +232,19 @@ public class WorkbookVersionServiceImpl implements WorkbookVersionService
     public R<Map<String, Object>> commit(Long workbookId, CommitRequest request)
     {
         Auth auth = authWorkbook(workbookId);
-        if (auth.error != null) return R.fail(auth.error);
+        if (auth.error != null) return R.fail(auth.code, auth.error);
         agentWriteGuard.manual(workbookId, auth.userId);
         String validationError = validateCommitRequest(request, false);
         if (validationError != null) return R.fail(validationError);
-        Map<String, Object> prior = versionMapper.selectCommitByOperation(workbookId, request.getOperationId());
         String requestHash = com.ruoyi.ai.agent.WriteManifest.digest(objectMapper.valueToTree(request));
+        // P1-2：null 指针路径必须先完成 activeBranchId + 血缘硬校验，再决定能否返回 operationId 历史事实。
+        // 非空路径保持原有幂等语义：这里不自作主张校验，直接走 prior 快速返回。
+        Long active = null;
+        if (auth.workbook.getCurrentBranchId() == null) {
+            try { active = activeBranchId(auth.workbook, auth.userId); }
+            catch (IllegalArgumentException branchInvalid) { return branchError(branchInvalid); }
+        }
+        Map<String, Object> prior = versionMapper.selectCommitByOperation(workbookId, request.getOperationId());
         if (prior != null) {
             try {
                 com.fasterxml.jackson.databind.JsonNode binding = objectMapper.readTree(stringValue(prior.get("validationJson")));
@@ -203,8 +254,12 @@ public class WorkbookVersionServiceImpl implements WorkbookVersionService
             } catch (Exception invalid) { return R.fail(409, "历史提交缺少可核实的请求身份，请核实原提交"); }
         }
         if (request.getBranchId() == null || request.getExpectedDraftVersion() == null || request.getExpectedDraftVersion() < -1 || request.getLoadedRevision() == null || request.getLoadedRevision().isEmpty()) return R.fail(409, "缺少实际加载的分支/草稿版本，请保留编辑并升级客户端");
-        if (!request.getBranchId().equals(auth.workbook.getCurrentBranchId())) return R.fail(409, "活动分支已变化，请保留编辑并重新加载");
-        Map<String, Object> branch = versionMapper.selectBranchForUpdate(workbookId, request.getBranchId(), auth.userId);
+        if (active == null) {
+            try { active = activeBranchId(auth.workbook, auth.userId); }
+            catch (IllegalArgumentException branchInvalid) { return branchError(branchInvalid); }
+        }
+        if (!request.getBranchId().equals(active)) return R.fail(409, "活动分支已变化，请保留编辑并重新加载");
+        Map<String, Object> branch = versionMapper.selectBranchForUpdate(workbookId, active, auth.userId);
         if (branch == null) return R.fail("分支不存在或无权访问");
         Long version = longValue(branch.get("version"));
         if (request.getBaseVersion() == null || !version.equals(request.getBaseVersion()))
@@ -215,7 +270,7 @@ public class WorkbookVersionServiceImpl implements WorkbookVersionService
         {
             return R.fail(409, "baseCommitId 与当前 HEAD 不一致");
         }
-        Map<String, Object> draft = versionMapper.selectWorkingStateForUpdate(workbookId, request.getBranchId(), auth.userId);
+        Map<String, Object> draft = versionMapper.selectWorkingStateForUpdate(workbookId, active, auth.userId);
         String draftError = draftBindingError(auth.workbook, draft, request);
         if (draftError != null) return R.fail(409, draftError);
         Map<String, Object> created = createCommit(auth.workbook, branch, request.getCommitMessage().trim(),
@@ -232,7 +287,7 @@ public class WorkbookVersionServiceImpl implements WorkbookVersionService
     public R<List<Map<String, Object>>> commits(Long workbookId)
     {
         Auth auth = authWorkbook(workbookId);
-        if (auth.error != null) return R.fail(auth.error);
+        if (auth.error != null) return R.fail(auth.code, auth.error);
         return R.ok(versionMapper.selectCommits(workbookId, auth.userId));
     }
 
@@ -240,7 +295,7 @@ public class WorkbookVersionServiceImpl implements WorkbookVersionService
     public R<Map<String, Object>> commitDetail(Long workbookId, String commitId)
     {
         Auth auth = authWorkbook(workbookId);
-        if (auth.error != null) return R.fail(auth.error);
+        if (auth.error != null) return R.fail(auth.code, auth.error);
         Map<String, Object> commit = versionMapper.selectCommit(workbookId, commitId, auth.userId);
         return commit == null ? R.fail("提交不存在或无权访问") : R.ok(commit);
     }
@@ -249,7 +304,7 @@ public class WorkbookVersionServiceImpl implements WorkbookVersionService
     public R<Map<String, Object>> snapshot(Long workbookId, String commitId)
     {
         Auth auth = authWorkbook(workbookId);
-        if (auth.error != null) return R.fail(auth.error);
+        if (auth.error != null) return R.fail(auth.code, auth.error);
         Map<String, Object> snapshot = versionMapper.selectSnapshotByCommit(workbookId, commitId, auth.userId);
         if (snapshot == null) return R.fail("版本快照不存在");
         String content = stringValue(snapshot.get("content"));
@@ -265,7 +320,7 @@ public class WorkbookVersionServiceImpl implements WorkbookVersionService
     public R<Map<String, Object>> restore(Long workbookId, String commitId, CommitRequest request)
     {
         Auth auth = authWorkbook(workbookId);
-        if (auth.error != null) return R.fail(auth.error);
+        if (auth.error != null) return R.fail(auth.code, auth.error);
         if (request == null || request.getOperationId() == null || request.getOperationId().trim().isEmpty())
         {
             return R.fail("operationId 不能为空");
@@ -290,10 +345,13 @@ public class WorkbookVersionServiceImpl implements WorkbookVersionService
         // A retry may return an immutable earlier fact; it must not consume a newer draft.
         if (versionMapper.selectCommitByOperation(workbookId, request.getOperationId()) != null) return commit(workbookId, request);
         agentWriteGuard.manual(workbookId, auth.userId);
-        if(request.getBranchId()==null || !request.getBranchId().equals(auth.workbook.getCurrentBranchId())) return R.fail(409,"活动分支已变化，请重新核实后恢复");
-        Map<String,Object> branch=versionMapper.selectBranchForUpdate(workbookId,request.getBranchId(),auth.userId);
+        Long active;
+        try { active = activeBranchId(auth.workbook, auth.userId); }
+        catch (IllegalArgumentException branchInvalid) { return branchError(branchInvalid); }
+        if(request.getBranchId()==null || !request.getBranchId().equals(active)) return R.fail(409,"活动分支已变化，请重新核实后恢复");
+        Map<String,Object> branch=versionMapper.selectBranchForUpdate(workbookId,active,auth.userId);
         if(branch==null)return R.fail("分支不存在或无权访问");
-        Map<String,Object> draft=versionMapper.selectWorkingStateForUpdate(workbookId,request.getBranchId(),auth.userId);
+        Map<String,Object> draft=versionMapper.selectWorkingStateForUpdate(workbookId,active,auth.userId);
         String draftError=draftBindingError(auth.workbook,draft,request);if(draftError!=null)return R.fail(409,draftError);
         if(draft!=null){Map<String,Object> head=versionMapper.selectSnapshotByCommit(workbookId,stringValue(branch.get("headCommitId")),auth.userId);
             if(head==null || !equalsNullable(stringValue(draft.get("contentHash")),stringValue(head.get("contentHash"))))return R.fail(409,"当前分支有未提交草稿，请先提交或核实保留后再恢复");}
@@ -304,7 +362,7 @@ public class WorkbookVersionServiceImpl implements WorkbookVersionService
     public R<List<Map<String, Object>>> branches(Long workbookId)
     {
         Auth auth = authWorkbook(workbookId);
-        if (auth.error != null) return R.fail(auth.error);
+        if (auth.error != null) return R.fail(auth.code, auth.error);
         return R.ok(versionMapper.selectBranches(workbookId, auth.userId));
     }
 
@@ -313,7 +371,7 @@ public class WorkbookVersionServiceImpl implements WorkbookVersionService
     public R<Map<String, Object>> createBranch(Long workbookId, BranchRequest request)
     {
         Auth auth = authWorkbook(workbookId);
-        if (auth.error != null) return R.fail(auth.error);
+        if (auth.error != null) return R.fail(auth.code, auth.error);
         agentWriteGuard.manual(workbookId, auth.userId);
         if (request == null || request.getOperationId() == null || request.getOperationId().trim().isEmpty())
             return R.fail("operationId 不能为空");
@@ -340,18 +398,21 @@ public class WorkbookVersionServiceImpl implements WorkbookVersionService
     @Transactional(rollbackFor = Exception.class)
     public R<Map<String, Object>> checkout(Long workbookId, Long branchId, CheckoutRequest request) {
         Auth auth = authWorkbook(workbookId);
-        if (auth.error != null) return R.fail(auth.error);
+        if (auth.error != null) return R.fail(auth.code, auth.error);
         agentWriteGuard.manual(workbookId, auth.userId);
         if (request == null || request.getOperationId() == null || request.getOperationId().trim().isEmpty()) return R.fail("operationId 不能为空");
         if (branchId == null || request.getCurrentBranchId() == null || request.getBaseVersion() == null || request.getExpectedWorkbookVersion() == null)
             return R.fail(409, "切换缺少实际加载的源分支和工作簿版本，请升级客户端");
-        if (!request.getCurrentBranchId().equals(auth.workbook.getCurrentBranchId()) || !request.getExpectedWorkbookVersion().equals(auth.workbook.getVersion()))
+        Long active;
+        try { active = activeBranchId(auth.workbook, auth.userId); }
+        catch (IllegalArgumentException branchInvalid) { return branchError(branchInvalid); }
+        if (!request.getCurrentBranchId().equals(active) || !request.getExpectedWorkbookVersion().equals(auth.workbook.getVersion()))
             return R.fail(409, "活动分支或工作簿版本已变化，请重新核实");
-        if (branchId.equals(request.getCurrentBranchId())) return R.fail(409, "目标已是活动分支，请读取状态核实");
-        Map<String,Object> source = versionMapper.selectBranchForUpdate(workbookId, request.getCurrentBranchId(), auth.userId);
+        if (branchId.equals(active)) return R.fail(409, "目标已是活动分支，请读取状态核实");
+        Map<String,Object> source = versionMapper.selectBranchForUpdate(workbookId, active, auth.userId);
         if (source == null || !request.getBaseVersion().equals(longValue(source.get("version"))) || !equalsNullable(request.getBaseCommitId(), stringValue(source.get("headCommitId"))))
             return R.fail(409, "源分支 HEAD 或版本已变化");
-        Map<String,Object> sourceDraft = versionMapper.selectWorkingStateForUpdate(workbookId, request.getCurrentBranchId(), auth.userId);
+        Map<String,Object> sourceDraft = versionMapper.selectWorkingStateForUpdate(workbookId, active, auth.userId);
         String error = draftBindingError(auth.workbook, sourceDraft, request.getExpectedDraftVersion(), request.getLoadedRevision());
         if (error != null) return R.fail(409, error);
         Map<String,Object> branch = versionMapper.selectBranchForUpdate(workbookId, branchId, auth.userId);
@@ -379,10 +440,13 @@ public class WorkbookVersionServiceImpl implements WorkbookVersionService
     @Override
     @Transactional(rollbackFor = Exception.class)
     public R<Map<String,Object>> fastForwardToMain(Long workbookId,Long branchId,BranchIntegrateRequest request) {
-        Auth auth=authWorkbook(workbookId);if(auth.error!=null)return R.fail(auth.error);
+        Auth auth=authWorkbook(workbookId);if(auth.error!=null)return R.fail(auth.code, auth.error);
         agentWriteGuard.manual(workbookId,auth.userId);
         if(request==null || request.getOperationId()==null || request.getOperationId().trim().isEmpty())return R.fail("operationId 不能为空");
-        if(branchId==null || !branchId.equals(auth.workbook.getCurrentBranchId()))return R.fail(409,"活动源分支已变化，请重新核实");
+        Long active;
+        try { active = activeBranchId(auth.workbook, auth.userId); }
+        catch (IllegalArgumentException branchInvalid) { return branchError(branchInvalid); }
+        if(branchId==null || !branchId.equals(active))return R.fail(409,"活动源分支已变化，请重新核实");
         Map<String,Object> source=versionMapper.selectBranchForUpdate(workbookId,branchId,auth.userId);
         if(source==null || "main".equals(source.get("branchName")))return R.fail("请选择有效草稿分支");
         String sourceHead=stringValue(source.get("headCommitId"));
@@ -491,8 +555,9 @@ public class WorkbookVersionServiceImpl implements WorkbookVersionService
         int moved = versionMapper.updateBranchHead(workbook.getWorkbookId(), longValue(branch.get("branchId")),
                 userId, expectedVersion, commitId);
         if (moved == 0) throw new IllegalStateException("分支版本冲突，提交事务已回滚");
-        workbookMapper.updateVersionPointers(workbook.getWorkbookId(), userId, longValue(branch.get("branchId")),
+        int pointers = workbookMapper.updateVersionPointers(workbook.getWorkbookId(), userId, longValue(branch.get("branchId")),
                 commitId, content, afterHash, username);
+        if (pointers != 1) throw new IllegalStateException("工作簿版本指针更新失败，事务回滚");
         versionMapper.deleteWorkingState(workbook.getWorkbookId(), longValue(branch.get("branchId")), userId);
         commit.put("created", true);
         commit.put("branchVersion", expectedVersion + 1);
@@ -530,6 +595,51 @@ public class WorkbookVersionServiceImpl implements WorkbookVersionService
                 : versionMapper.selectBranch(workbookId, branchId, userId);
     }
 
+    /**
+     * 2026-12-05：版本写入端点的"活动分支"只读解析。仅当 workbook.currentBranchId 为 null 时兜底 main；
+     * 非空时按 id 查（查不到由调用方按原契约拒绝），不写 currentBranchId、不初始化、不加锁。
+     */
+    private Map<String, Object> activeBranch(AiWorkbook workbook, Long userId)
+    {
+        return BranchResolution.resolveBranchFallbackOnNullWithLineage(workbook.getWorkbookId(), userId, workbook,
+                new BranchResolution.Lookup()
+                {
+                    public Map<String, Object> byId(long workbookId, long branchId, long ownerUserId)
+                    {
+                        return versionMapper.selectBranch(workbookId, branchId, ownerUserId);
+                    }
+
+                    public Map<String, Object> main(long workbookId, long ownerUserId)
+                    {
+                        return versionMapper.selectMainBranch(workbookId, ownerUserId);
+                    }
+                }, lineageLookup());
+    }
+
+    private BranchLineage.Lookup lineageLookup()
+    {
+        return new BranchLineage.Lookup()
+        {
+            public Map<String, Object> commitById(String commitId) { return versionMapper.selectCommitById(commitId); }
+            public Map<String, Object> initCommit(long workbookId, long branchId) { return versionMapper.selectInitCommit(workbookId, branchId); }
+            public java.util.Date initCommitCreatedTime(long workbookId, long branchId) { return versionMapper.selectInitCommitCreatedTime(workbookId, branchId); }
+            public Map<String, Object> snapshotByCommit(String commitId) { return versionMapper.selectSnapshotByCommitId(commitId); }
+        };
+    }
+
+    private Long activeBranchId(AiWorkbook workbook, Long userId)
+    {
+        return BranchResolution.branchId(activeBranch(workbook, userId), workbook.getWorkbookId());
+    }
+
+    /** 保留既有分支错误的 500 口径；仅血缘异常按 409 拒绝。 */
+    private <T> R<T> branchError(IllegalArgumentException exception)
+    {
+        String message = exception.getMessage();
+        return message != null && message.startsWith("BRANCH_LINEAGE_MISMATCH")
+            ? R.fail(409, message) : R.fail(message);
+    }
+
     private Auth authWorkbook(Long workbookId)
     {
         try
@@ -537,7 +647,13 @@ public class WorkbookVersionServiceImpl implements WorkbookVersionService
             Long userId = SecurityUtils.getUserId();
             // Current read before any consistent reads: avoids stale RR views.
             AiWorkbook workbook = workbookMapper.selectByIdForUpdate(workbookId, userId);
-            if (workbook == null) return new Auth("工作簿不存在或无权访问");
+            if (workbook == null)
+            {
+                // P1-1：不存在与他人工作簿对外完全一致；内部仅记录不可用原因，不探测/不回显属主。
+                log.warn("[WorkbookVersion] workbook unavailable operation=authWorkbook workbookId={} userId={} reason={}",
+                        workbookId, userId, "not-found-or-forbidden");
+                return new Auth(409, AgentRunService.WORKBOOK_UNAVAILABLE);
+            }
             return new Auth(userId, SecurityUtils.getUsername(), workbook);
         }
         catch (Throwable e)
@@ -567,8 +683,10 @@ public class WorkbookVersionServiceImpl implements WorkbookVersionService
         private Long userId;
         private String username;
         private AiWorkbook workbook;
+        private int code;
         private String error;
-        private Auth(String error) { this.error = error; }
+        private Auth(String error) { this(500, error); }
+        private Auth(int code, String error) { this.code = code; this.error = error; }
         private Auth(Long userId, String username, AiWorkbook workbook)
         { this.userId = userId; this.username = username; this.workbook = workbook; }
     }

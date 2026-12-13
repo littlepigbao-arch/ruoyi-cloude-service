@@ -10,6 +10,7 @@ import static com.ruoyi.ai.agent.AgentJson.*;
 /** B1: immutable, bounded value patches. This is not another cell execution engine. */
 public final class WriteManifest {
     public static final int MAX_WRITE_CELLS=1000;
+    public static final int MAX_WORKBOOK_SCOPES=200;
     public static final Set<String> VALUE_ACTIONS=Collections.unmodifiableSet(new LinkedHashSet<>(Arrays.asList("setCell","setValues","setCellForCell","clearRange")));
     public static final Set<String> READ_DISPLAY_ACTIONS=Collections.unmodifiableSet(new LinkedHashSet<>(Arrays.asList("getRangeValue","getRangeFormulas","getMerges","getSelection","getFilter","createChart")));
     public static Set<String> availableActions(boolean formatOpen){return availableActions(formatOpen,false);}
@@ -69,10 +70,45 @@ public final class WriteManifest {
     }
     public static void checkScopes(JsonNode scopes,JsonNode snapshot) {
         require(scopes.isArray()&&scopes.size()>0&&scopes.size()<=30,"WRITE_SCOPE_REQUIRED: 必须预先授权有限选区");
-        for(JsonNode scope:scopes){JsonNode s=AgentTools.sheet(snapshot,text(scope,"sheetId"));int[] r=AgentTools.range(text(scope,"range"));require(r[2]<s.path("rowCount").asInt()&&r[3]<s.path("columnCount").asInt(),"WRITE_SCOPE_INVALID: 授权区域超出 Sheet");}
+        for(JsonNode scope:scopes){JsonNode s=AgentTools.sheet(snapshot,text(scope,"sheetId"));int[] r=AgentTools.scopeRange(text(scope,"range"));require(r[2]<s.path("rowCount").asInt()&&r[3]<s.path("columnCount").asInt(),"WRITE_SCOPE_INVALID: 授权区域超出 Sheet");}
     }
+    /** Workbook-scope mode (A-2026-12-03): exactly one full-table rectangle per Sheet, bounded to 200 Sheets. */
+    public static void checkWorkbookScopes(JsonNode scopes,JsonNode snapshot) {
+        require(scopes.isArray()&&scopes.size()>0&&scopes.size()<=MAX_WORKBOOK_SCOPES,"WRITE_SCOPE_REQUIRED: 工作簿授权必须为1至"+MAX_WORKBOOK_SCOPES+"个区域");
+        JsonNode sheets=snapshot.path("sheets");
+        require(sheets.isObject()&&sheets.size()>0&&sheets.size()<=MAX_WORKBOOK_SCOPES,"WRITE_SCOPE_INVALID: 工作簿 Sheet 结构无效或超过"+MAX_WORKBOOK_SCOPES+"张预算");
+        require(scopes.size()==sheets.size(),"WRITE_SCOPE_REQUIRED: 工作簿授权必须恰好覆盖全部 Sheet");
+        Set<String> seen=new HashSet<>();
+        for(JsonNode scope:scopes){
+            require(scope.isObject(),"WRITE_SCOPE_INVALID: 授权区域必须为对象");
+            String sheetId=scope.path("sheetId").asText("");
+            require(!sheetId.isEmpty()&&seen.add(sheetId),"WRITE_SCOPE_INVALID: Sheet ID 重复或缺失");
+            JsonNode sheet=sheets.path(sheetId);
+            require(sheet.isObject(),"WRITE_SCOPE_INVALID: Sheet 不存在: "+sheetId);
+            int rows=sheet.path("rowCount").asInt(-1),cols=sheet.path("columnCount").asInt(-1);
+            require(rows>0&&cols>0,"WRITE_SCOPE_INVALID: Sheet 尺寸无效: "+sheetId);
+            require(fullTableRange(rows,cols).equals(scope.path("range").asText("")),"WRITE_SCOPE_INVALID: 授权范围不是全表矩形: "+sheetId);
+        }
+    }
+    private static String fullTableRange(int rowCount,int columnCount){return "A1:"+a1Column(columnCount-1)+rowCount;}
+    private static String a1Column(int index){StringBuilder out=new StringBuilder();for(int n=index+1;n>0;n=(n-1)/26)out.insert(0,(char)('A'+(n-1)%26));return out.toString();}
     public static ObjectNode create(JsonNode snapshot,JsonNode rawActions,JsonNode scopes,String activeSheetId,String overwrite,boolean allowOverwrite) {
-        checkScopes(scopes,snapshot);
+        return create(snapshot,rawActions,scopes,activeSheetId,overwrite,allowOverwrite,null);
+    }
+    /** 显式/运行期写入：值必须已经是标量；未解析的 {@code $step}、对象或数组一律拒绝。 */
+    public static ObjectNode create(JsonNode snapshot,JsonNode rawActions,JsonNode scopes,String activeSheetId,String overwrite,boolean allowOverwrite,String scopeMode) {
+        return build(snapshot,rawActions,scopes,activeSheetId,overwrite,allowOverwrite,scopeMode,false);
+    }
+    /**
+     * 计划准入（2026-12-04 阶段 3）：允许 {@code setCell.value} 与 {@code setValues.values[*]} 出现
+     * {@code {"$step":"Sx"}} 动态引用。此时只校验引用形状（只含 $step 单键）与结构/范围/预算/覆盖/授权；
+     * 具体标量类型留给运行期 resolve 之后再校验。依赖声明由 {@link AgentPlan#validate} 的 checkRefs 负责。
+     */
+    public static ObjectNode createForPlan(JsonNode snapshot,JsonNode rawActions,JsonNode scopes,String activeSheetId,String overwrite,boolean allowOverwrite,String scopeMode) {
+        return build(snapshot,rawActions,scopes,activeSheetId,overwrite,allowOverwrite,scopeMode,true);
+    }
+    private static ObjectNode build(JsonNode snapshot,JsonNode rawActions,JsonNode scopes,String activeSheetId,String overwrite,boolean allowOverwrite,String scopeMode,boolean allowDynamic) {
+        if("workbook".equals(scopeMode))checkWorkbookScopes(scopes,snapshot);else checkScopes(scopes,snapshot);
         require(rawActions.isArray()&&rawActions.size()>0&&rawActions.size()<=30,"CONTROLLED_UNSUPPORTED: 动作数必须1至30");
         require(Arrays.asList("empty-only","confirmed").contains(overwrite),"WRITE_POLICY_INVALID");
         require(!"confirmed".equals(overwrite)||allowOverwrite,"WRITE_POLICY_DENIED: 覆盖必须由用户明确授权");
@@ -86,27 +122,57 @@ public final class WriteManifest {
             require(raw.isObject(),"CONTROLLED_UNSUPPORTED: 动作必须是对象");
             checkB4Action(raw);String rawType=raw.path("type").asText();boolean clear="clearRange".equals(rawType);
             Set<String> allowed=new HashSet<>(Arrays.asList("schemaVersion","operationId","type","target","sheetId","sheetName","range"));allowed.add(clear?"clearWhat":"setValues".equals(rawType)?"values":"value");raw.fieldNames().forEachRemaining(key->require(allowed.contains(key),"CONTROLLED_UNSUPPORTED: 非值写字段 "+key));
-            Action a;try{a=JSON.treeToValue(raw,Action.class);}catch(Exception e){throw new IllegalArgumentException("CONTROLLED_UNSUPPORTED: 动作格式无效",e);}
+            Action a;
+            try {
+                a = JSON.treeToValue(raw, Action.class);
+            } catch (com.fasterxml.jackson.databind.JsonMappingException e) {
+                StringBuilder path = new StringBuilder("actions[").append(actions.size()).append("]");
+                for (com.fasterxml.jackson.databind.JsonMappingException.Reference part : e.getPath()) {
+                    if (part.getFieldName() != null) path.append('.').append(part.getFieldName());
+                    else path.append('[').append(part.getIndex()).append(']');
+                }
+                String hint = "setValues".equals(rawType) ? "；values 必须是二维数组，不能直接传入数据集引用" : "";
+                throw new IllegalArgumentException("CONTROLLED_UNSUPPORTED: " + path + " 动作格式无效" + hint, e);
+            } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+                throw new IllegalArgumentException("CONTROLLED_UNSUPPORTED: actions[" + actions.size() + "] 动作格式无效", e);
+            }
             require(VALUE_ACTIONS.contains(a.getType()),"CONTROLLED_UNSUPPORTED: 写动作尚未迁移");
             ActionTargetValidator.normalize(a,context);ObjectNode normalized=JSON.valueToTree(a);JsonNode target=normalized.path("target");String sheetId=text(target,"sheetId");int[] r=AgentTools.range(text(target,"range"));JsonNode s=AgentTools.sheet(snapshot,sheetId);
             if(clear){normalized.put("clearWhat","content");for(JsonNode resource:snapshot.path("resources"))if(resource.path("name").asText().toLowerCase(Locale.ROOT).contains("filter"))require(resource.path("data").isTextual()&&Arrays.asList("","{}","null").contains(resource.path("data").asText().trim()),"CONTROLLED_UNSUPPORTED: 筛选状态下清除尚未证明安全");}
             require(r[2]<s.path("rowCount").asInt()&&r[3]<s.path("columnCount").asInt(),"WRITE_SCOPE_INVALID: 不允许自动截断或扩展 Sheet");
-            boolean authorized=false;for(JsonNode scope:scopes){int[] permitted=AgentTools.range(text(scope,"range"));if(sheetId.equals(scope.path("sheetId").asText())&&r[0]>=permitted[0]&&r[1]>=permitted[1]&&r[2]<=permitted[2]&&r[3]<=permitted[3])authorized=true;}require(authorized,"WRITE_SCOPE_DENIED: 动作超出预先授权区域");
+            boolean authorized=false;for(JsonNode scope:scopes){int[] permitted=AgentTools.scopeRange(text(scope,"range"));if(sheetId.equals(scope.path("sheetId").asText())&&r[0]>=permitted[0]&&r[1]>=permitted[1]&&r[2]<=permitted[2]&&r[3]<=permitted[3])authorized=true;}require(authorized,"WRITE_SCOPE_DENIED: 动作超出预先授权区域");
             for(JsonNode merge:s.path("mergeData"))require(r[2]<merge.path("startRow").asInt()||r[0]>merge.path("endRow").asInt()||r[3]<merge.path("startColumn").asInt()||r[1]>merge.path("endColumn").asInt(),"CONTROLLED_UNSUPPORTED: 不支持合并单元格写入");
             if("setCell".equals(a.getType())||"setCellForCell".equals(a.getType()))require(r[0]==r[2]&&r[1]==r[3]&&raw.has("value"),"WRITE_SHAPE_INVALID: 标量赋值必须是单个单元格");
             else if(!clear){require(raw.path("values").isArray()&&raw.path("values").size()==r[2]-r[0]+1,"WRITE_SHAPE_INVALID: 行数不符");for(JsonNode row:raw.path("values"))require(row.isArray()&&row.size()==r[3]-r[1]+1,"WRITE_SHAPE_INVALID: 列数不符");}
             for(int row=r[0];row<=r[2];row++)for(int col=r[1];col<=r[3];col++){
                 require(cells.size()<MAX_WRITE_CELLS,"WRITE_BUDGET_EXCEEDED: B1 每次最多1000单元格");String key=sheetId+":"+row+":"+col;require(covered.add(key),"WRITE_SCOPE_INVALID: 不接受重叠动作");
                 JsonNode value=clear?NullNode.instance:"setValues".equals(a.getType())?raw.path("values").get(row-r[0]).get(col-r[1]):raw.path("value");
-                require(value.isNull()||value.isBoolean()||value.isNumber()||value.isTextual(),"CONTROLLED_UNSUPPORTED: 仅接受标量值");require(!value.isTextual()||!value.asText().trim().startsWith("="),"CONTROLLED_UNSUPPORTED: 公式写入未开放");
+                boolean dynamic=false;
+                if(allowDynamic&&value.isObject()&&value.has("$step")){
+                    require(value.size()==1&&value.path("$step").isTextual()&&!value.path("$step").asText().trim().isEmpty(),"CONTROLLED_UNSUPPORTED: 动态引用必须只包含 $step");
+                    dynamic=true;
+                }else{
+                    require(value.isNull()||value.isBoolean()||value.isNumber()||value.isTextual(),nonScalarMessage(value,allowDynamic));
+                    require(!value.isTextual()||!value.asText().trim().startsWith("="),"CONTROLLED_UNSUPPORTED: 公式写入未开放");
+                }
                 JsonNode before=AgentTools.cell(s,row,col);require("confirmed".equals(overwrite)||(!before.hasNonNull("v")&&!before.hasNonNull("p")),"WRITE_POLICY_DENIED: 目标已有内容");
                 if(clear){require(!before.hasNonNull("custom"),"CONTROLLED_UNSUPPORTED: clearContent会清除custom元数据，本批拒绝");JsonNode rd=s.path("rowData").path(String.valueOf(row)).path("hd"),cd=s.path("columnData").path(String.valueOf(col)).path("hd");require(!(rd.asInt()==1||rd.asBoolean(false)||cd.asInt()==1||cd.asBoolean(false)),"CONTROLLED_UNSUPPORTED: 隐藏行列清除尚未证明安全");}
-                ObjectNode cell=obj().put("sheetId",sheetId).put("row",row).put("column",col);cell.set("value",value);cell.set("before",before.deepCopy());cells.add(cell);
+                ObjectNode cell=obj().put("sheetId",sheetId).put("row",row).put("column",col);cell.set("value",value);if(dynamic)cell.put("dynamicValue",true);cell.set("before",before.deepCopy());cells.add(cell);
                 if(clear)cell.put("operation","clear-content");
             }
             actions.add(normalized);
         }
         ObjectNode m=obj().put("transportVersion",2).put("overwrite",overwrite);m.set("actions",actions);m.set("cells",cells);m.set("writeScopes",scopes.deepCopy());return m;
+    }
+    /**
+     * 非标量值诊断（阶段 3）。运行期能区分两种形态：仍带 $step 的未解析引用（不应出现在派生路径），
+     * 与已解析但为 object/array 的动态值（真正的"未归约为标量"）。
+     */
+    private static String nonScalarMessage(JsonNode value,boolean allowDynamic){
+        if(value.isObject()&&value.has("$step"))return allowDynamic?"CONTROLLED_UNSUPPORTED: 动态引用必须只包含 $step":"CONTROLLED_UNSUPPORTED: 显式写入不接受未解析的步骤引用";
+        String type=value.isObject()?"object":value.isArray()?"array":value.getNodeType().name().toLowerCase(Locale.ROOT);
+        return allowDynamic?"CONTROLLED_UNSUPPORTED: 仅接受标量值或 {$step} 动态引用（类型="+type+"）"
+            :"CONTROLLED_UNSUPPORTED: 动态值未归约为标量（类型="+type+"）";
     }
     /** Exact B5 format contract; admission remains behind ControlledWriteService's switch. */
     private static int b5Int(JsonNode value,int min,int max,String field){require(value.isIntegralNumber()&&value.bigIntegerValue().compareTo(java.math.BigInteger.valueOf(min))>=0&&value.bigIntegerValue().compareTo(java.math.BigInteger.valueOf(max))<=0,"B5_FORMAT_INVALID: "+field+" 超出精确整数范围");return value.intValue();}
@@ -133,7 +199,7 @@ public final class WriteManifest {
             if(row){require(b5FalseFlag(before.path("ah")),"B5_FORMAT_INVALID: 自动行高未证明安全");require(!before.has("ia")||(before.path("ia").isIntegralNumber()&&before.path("ia").bigIntegerValue().signum()==0),"B5_FORMAT_INVALID: 自动适应行高未证明安全");}
             if(row){int baseline=b5Int(sheet.path("defaultRowHeight"),1,400,"defaultRowHeight"),current=before.has("h")?b5Int(before.path("h"),1,400,"currentHeight"):baseline;require(n>baseline&&n>current,"B5_FORMAT_INVALID: 自动行高分支未排除");}
         }
-        boolean covered=false;for(JsonNode scope:scopes){int[] r=AgentTools.range(text(scope,"range"));if(sheetId.equals(scope.path("sheetId").asText())&&startRow>=r[0]&&endRow<=r[2]&&startCol>=r[1]&&endCol<=r[3])covered=true;}require(covered,"WRITE_SCOPE_DENIED: 样式或行列影响范围超出授权");
+        boolean covered=false;for(JsonNode scope:scopes){int[] r=AgentTools.scopeRange(text(scope,"range"));if(sheetId.equals(scope.path("sheetId").asText())&&startRow>=r[0]&&endRow<=r[2]&&startCol>=r[1]&&endCol<=r[3])covered=true;}require(covered,"WRITE_SCOPE_DENIED: 样式或行列影响范围超出授权");
         for(JsonNode merge:sheet.path("mergeData"))require(endRow<merge.path("startRow").asInt()||startRow>merge.path("endRow").asInt()||endCol<merge.path("startColumn").asInt()||startCol>merge.path("endColumn").asInt(),"B5_FORMAT_INVALID: 合并范围未证明安全");
         ObjectNode patch=obj().put("type",type).put("sheetId",sheetId).put("startRow",startRow).put("endRow",endRow).put("startColumn",startCol).put("endColumn",endCol);if(style){patch.put("row",startRow).put("column",startCol);}else patch.put("index",index);patch.set("value",value);patch.set("before",before.isMissingNode()?NullNode.instance:before);
         ObjectNode result=obj().put("transportVersion",2);result.set("action",raw.deepCopy());result.set("actions",arr().add(raw.deepCopy()));result.set("patch",patch);result.set("writeScopes",scopes.deepCopy());return result;

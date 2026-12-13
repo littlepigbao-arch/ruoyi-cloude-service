@@ -64,7 +64,7 @@ public final class FilterManifest {
         JsonNode target=raw.path("target");fields(target,"sheetId","range");sheetId=text(target,"sheetId");int[] r=AgentTools.range(text(target,"range"));JsonNode sheet=AgentTools.sheet(snapshot,sheetId);
         require(r[2]<sheet.path("rowCount").asInt()&&r[3]<sheet.path("columnCount").asInt()&&r[2]>r[0]&&r[3]>=r[1]&&
                 (long)(r[2]-r[0]+1)*(r[3]-r[1]+1)<=WriteManifest.MAX_WRITE_CELLS,"B6_FILTER_INVALID: 必须是有界、含表头的显式范围");
-        boolean authorized=false;for(JsonNode scope:scopes){int[] s=AgentTools.range(text(scope,"range"));if(sheetId.equals(scope.path("sheetId").asText())&&r[0]>=s[0]&&r[1]>=s[1]&&r[2]<=s[2]&&r[3]<=s[3])authorized=true;}
+        boolean authorized=false;for(JsonNode scope:scopes){int[] s=AgentTools.scopeRange(text(scope,"range"));if(sheetId.equals(scope.path("sheetId").asText())&&r[0]>=s[0]&&r[1]>=s[1]&&r[2]<=s[2]&&r[3]<=s[3])authorized=true;}
         require(authorized,"WRITE_SCOPE_DENIED: 筛选影响范围超出授权");
         for(JsonNode merge:sheet.path("mergeData"))require(r[2]<merge.path("startRow").asInt()||r[0]>merge.path("endRow").asInt()||r[3]<merge.path("startColumn").asInt()||r[1]>merge.path("endColumn").asInt(),"B6_FILTER_INVALID: 合并范围未验证");
         for(JsonNode row:sheet.path("cellData"))for(JsonNode cell:row)require(!cell.hasNonNull("f")&&!cell.hasNonNull("si"),"B6_FILTER_INVALID: 含公式工作簿未验证");

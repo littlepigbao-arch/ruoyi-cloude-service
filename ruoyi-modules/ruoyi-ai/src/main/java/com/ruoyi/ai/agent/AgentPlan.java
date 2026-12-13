@@ -2,14 +2,20 @@ package com.ruoyi.ai.agent;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.ruoyi.ai.agent.data.WorkbookQueryService;
 import java.util.*;
 import static com.ruoyi.ai.agent.AgentJson.*;
 
 /** Versioned, deliberately small executable contract. No code/eval/SQL tools. */
 public final class AgentPlan {
-    public static final Set<String> TOOLS = new HashSet<>(Arrays.asList("get_workbook_catalog", "inspect_sheet", "read_range", "read_display",
+    public static final Set<String> TOOLS = new HashSet<>(Arrays.asList("get_workbook_catalog", "inspect_sheet", "read_range", "read_display", "query_rows",
+        "extract_scalar", "compute_scalar", ScalarTools.COUNT_DISTINCT_TOOL,
         "build_dataset", "aggregate_table", "join_tables", "derive_columns", "check_data_quality", "apply_actions", "write_result", "verify_result"));
     public static final Set<String> WRITES = new HashSet<>(Arrays.asList("apply_actions", "write_result"));
+    /** 只读计划判定（2026-12-04 决策二）：这些工具不产生工作簿/草稿写入，可走无写授权的只读计划。 */
+    public static final Set<String> READ_ONLY_TOOLS = Collections.unmodifiableSet(new LinkedHashSet<>(Arrays.asList(
+        "query_rows", "extract_scalar", "compute_scalar", ScalarTools.COUNT_DISTINCT_TOOL, "read_display", "read_range", "build_dataset",
+        "aggregate_table", "join_tables", "derive_columns", "check_data_quality", "inspect_sheet", "get_workbook_catalog")));
     public static final String CONTRACT =
         "输出 JSON: {goal, constraints:[], sourceBindings:[], steps:[{stepId,objective,dependsOn:[],executionMode:'fixed',tool,inputBindings:{},verificationRules:[{type:'tool_success'}]}],acceptanceCriteria:[{type:'step_succeeded',stepId}]}。" +
         "最多12步骤，仅顺序执行。每个步骤一个工具，inputBindings 是工具参数；上游结果用 {\"$step\":\"S1\"}，必须出现在 dependsOn 中；禁止编造 resultRef。" +
@@ -22,7 +28,7 @@ public final class AgentPlan {
         "if_gt 使用 left,right,thenValue,elseValue。常量用 {value:数字}，coalesce 显式处理未匹配空值,不得默认为0。" +
         "check_data_quality {dataset:{$step:'S1'},required:['金额'],unique:['订单号'],nonNegative:['金额'],failOnViolation:true}; " +
         "apply_actions {overwrite:'empty-only'或'confirmed',actions:[{type:'setValues',sheetId,range,values:[[...]]}]} 支持setCell/setValues、setCellForCell的单格非null普通标量，以及clearRange(clearWhat:'content')，有限授权范围和每次最多1000格。V2写动作必须有target.sheetId。" +
-        "清除已有内容也必须有覆盖授权；clearRange的format/all、null标量别名、write_result、公式、样式、筛选和结构写入不支持，不得换用Snapshot。实际可用工具以availableTools为准。" +
+        "清除已有内容也必须有覆盖授权；clearRange的format/all、null标量别名、公式、样式、筛选和结构写入不支持，不得换用Snapshot。实际可用工具以availableTools为准。" +
         "verify_result {write:{$step:'写步骤ID'},sheetId,range,kind:'matches_write'或'non_empty'或'product',leftColumn:'B',rightColumn:'C',scale:2} 校验写入目标全范围；清除或空字符串必须matches_write逐格对照真实已保存变更，不得验证非空；公式结果必须product；写步骤必须声明dependsOn。" +
         "每个写步骤之后必须显式verify_result绑定写步骤，check_data_quality仅验证上游数据，不能代替写后验证；acceptanceCriteria应覆盖所有步骤且不允许自然语言断言。" +
         "业务规则不清楚或需覆盖已有数据且用户未授权时先question，不得使用confirmed。金额使用十进制与HALF_UP,负值不得静默归零。";
@@ -77,6 +83,84 @@ public final class AgentPlan {
         return renameOpen?base+"B8c Sheet 重命名仅支持单个 V2 renameSheet，target.sheetId 为现有 Sheet，newSheetName 必填，目标整表显式授权且 overwrite:'confirmed'；禁止重名、公式、活动资源与超预算工作簿。写后必须 verify_result kind:'matches_structure'，范围为原完整目标 Sheet。":base;
     }
 
+    /** 阶段 2A：只读查询工具 query_rows 的规划期契约（仅在该能力开启时拼进 system prompt）。 */
+    public static final String QUERY_TOOL_CONTRACT =
+        "query_rows 是确定性只读查询工具：{sheetIds?:[],headerRow?:1,caseSensitive?:true,trim?:false,"
+        + "where:{...},returnColumns?:[],pageSize?:20}。where 为 {and:[...]} 或 {or:[...]}（最多2层、8个条件），"
+        + "或单条件 {column:{letter|index|name},op:'equals|in|contains|gt|gte|lt|lte|eq',values:[...]}；"
+        + "equals 整串精确且保留前导零/连字符/大小写，contains 必须显式声明，数值比较只接受十进制。"
+        + "返回 status/complete/reason/totals/hits/source.revision；status=INCOMPLETE 时不得当作不存在，"
+        + "必须如实说明查询未完成及原因。不得生成 SQL/JS/表达式，不得编造结果。"
+        + "query_rows 只读，不需要 writeScopes；只读计划可用 verify_result 之外的方式自证，写步骤不在此列。"
+        + "标量链路（阶段 3）：query_rows → extract_scalar {source:{$step:'Q'},select:'totals.matched'}，"
+        + "select 只接受 totals.matched | totals.returned | hits.0.matchedValue | hits.0.values.<列名>；"
+        + "hits.0.* 要求命中恰好 1 条，complete=false、空值、非数值一律拒绝，不得猜值或默认取第一条。"
+        + "compute_scalar {op:'add|subtract|multiply|divide',left:{$step}|数字,right:{$step}|数字,scale?:0..6} "
+        + "只用十进制四则运算，不执行表达式字符串；除零拒绝。"
+        + "count_distinct {sheetId:'来源Sheet ID',columnName:'列标题',headerRow?:1} 返回表头以下非空值的种数，"
+        + "按原值精确去重。用户问列有多少种/去重计数时使用 count_distinct，禁止用 aggregate_table 求和代替。"
+        + "例如“统计 SSPL(CPC) 中零组件名称一共有多少种，写到工作表1”：用实际来源 sheetId 和 columnName:'零组件名称' 执行 D=count_distinct，"
+        + "再以 apply_actions 的 setCell.value:{$step:'D'} 写入当前授权内实际目标 Sheet 的空单元格，最后用 verify_result kind:matches_write 校验相同坐标。"
+        + "只指定目标 Sheet 时，以授权范围内的 A1 为默认位置，使用 empty-only，由程序校验 A1 为空；若已占用或无权则询问目标坐标。"
+        + "不得擅自覆盖或新建 Sheet。"
+        + "这三个标量工具的输出可被后续 {$step} 当作数值引用；setCell.value 与 setValues.values 允许"
+        + "写入 {$step:'标量步骤'} 动态引用（必须声明 dependsOn）；"
+        + "直接引用 query_rows 等非标量步骤会在运行期被拒绝。";
+
+    public static String queryContract() {
+        return QUERY_TOOL_CONTRACT;
+    }
+
+    /**
+     * P1-2：自然语言"查 A/B 数量相加写 H11"的紧凑 few-shot。放在标量链路说明之后、上下文预算内；
+     * 只是提示词示例，不放宽任何准入/运行期校验。数量是列值（hits.0.values.数量），不是命中行数。
+     */
+    public static final String SCALAR_QUERY_FEW_SHOT =
+        "示例（自然语言数量相加写单元格，必须按此链路，替换 s1/列名/目标为 context 真实值）："
+        + "用户说“查询功能A和功能B的数量，相加写入H11”。输出："
+        + "{\"goal\":\"查询功能A和功能B的数量，相加写入H11\",\"constraints\":[],\"sourceBindings\":[],\"steps\":["
+        + "{\"stepId\":\"Q1\",\"objective\":\"查询功能A\",\"tool\":\"query_rows\",\"dependsOn\":[],\"executionMode\":\"fixed\","
+        + "\"inputBindings\":{\"sheetIds\":[\"s1\"],\"headerRow\":1,\"where\":{\"column\":{\"name\":\"功能\"},\"op\":\"equals\",\"values\":[\"功能A\"]},\"returnColumns\":[{\"name\":\"数量\"}]},"
+        + "\"verificationRules\":[{\"type\":\"tool_success\"}]},"
+        + "{\"stepId\":\"S1\",\"objective\":\"取功能A数量\",\"tool\":\"extract_scalar\",\"dependsOn\":[\"Q1\"],\"executionMode\":\"fixed\","
+        + "\"inputBindings\":{\"source\":{\"$step\":\"Q1\"},\"select\":\"hits.0.values.数量\"},\"verificationRules\":[{\"type\":\"tool_success\"}]},"
+        + "{\"stepId\":\"Q2\",\"objective\":\"查询功能B\",\"tool\":\"query_rows\",\"dependsOn\":[],\"executionMode\":\"fixed\","
+        + "\"inputBindings\":{\"sheetIds\":[\"s1\"],\"headerRow\":1,\"where\":{\"column\":{\"name\":\"功能\"},\"op\":\"equals\",\"values\":[\"功能B\"]},\"returnColumns\":[{\"name\":\"数量\"}]},"
+        + "\"verificationRules\":[{\"type\":\"tool_success\"}]},"
+        + "{\"stepId\":\"S2\",\"objective\":\"取功能B数量\",\"tool\":\"extract_scalar\",\"dependsOn\":[\"Q2\"],\"executionMode\":\"fixed\","
+        + "\"inputBindings\":{\"source\":{\"$step\":\"Q2\"},\"select\":\"hits.0.values.数量\"},\"verificationRules\":[{\"type\":\"tool_success\"}]},"
+        + "{\"stepId\":\"M\",\"objective\":\"两个数量相加\",\"tool\":\"compute_scalar\",\"dependsOn\":[\"S1\",\"S2\"],\"executionMode\":\"fixed\","
+        + "\"inputBindings\":{\"op\":\"add\",\"left\":{\"$step\":\"S1\"},\"right\":{\"$step\":\"S2\"},\"scale\":0},\"verificationRules\":[{\"type\":\"tool_success\"}]},"
+        + "{\"stepId\":\"W\",\"objective\":\"写入H11\",\"tool\":\"apply_actions\",\"dependsOn\":[\"M\"],\"executionMode\":\"fixed\","
+        + "\"inputBindings\":{\"overwrite\":\"empty-only\",\"actions\":[{\"schemaVersion\":\"2.0\",\"type\":\"setCell\",\"target\":{\"sheetId\":\"s1\",\"range\":\"H11\"},\"value\":{\"$step\":\"M\"}}]},"
+        + "\"verificationRules\":[{\"type\":\"tool_success\"}]},"
+        + "{\"stepId\":\"V\",\"objective\":\"验证H11\",\"tool\":\"verify_result\",\"dependsOn\":[\"W\"],\"executionMode\":\"fixed\","
+        + "\"inputBindings\":{\"write\":{\"$step\":\"W\"},\"sheetId\":\"s1\",\"range\":\"H11\",\"kind\":\"matches_write\"},\"verificationRules\":[{\"type\":\"tool_success\"}]}],"
+        + "\"acceptanceCriteria\":[{\"type\":\"step_succeeded\",\"stepId\":\"Q1\"},{\"type\":\"step_succeeded\",\"stepId\":\"S1\"},"
+        + "{\"type\":\"step_succeeded\",\"stepId\":\"Q2\"},{\"type\":\"step_succeeded\",\"stepId\":\"S2\"},"
+        + "{\"type\":\"step_succeeded\",\"stepId\":\"M\"},{\"type\":\"step_succeeded\",\"stepId\":\"W\"},{\"type\":\"step_succeeded\",\"stepId\":\"V\"}]}。"
+        + "注意：数量是列值、不是命中行数；只有命中恰好 1 条时才允许 hits.0.values.<列名>；"
+        + "命中 0 条、多条、complete=false 或列值非数值时必须停下提问，不得猜值、不得默认取第一条或 0。";
+
+    public static String scalarQueryFewShot() {
+        return SCALAR_QUERY_FEW_SHOT;
+    }
+
+    /** 只读计划：全部步骤都是 READ_ONLY_TOOLS，且不含任何写工具。 */
+    public static boolean isReadOnlyPlan(JsonNode plan) {
+        JsonNode steps = plan.path("steps");
+        if (!steps.isArray() || steps.size() == 0) {
+            return false;
+        }
+        for (JsonNode step : steps) {
+            String tool = step.path("tool").asText("");
+            if (!READ_ONLY_TOOLS.contains(tool)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     private AgentPlan() { }
     /** B3: whole-plan admission is pure and happens before any tool call or artifact is created. */
     public static void validateForRun(JsonNode plan,JsonNode snapshot,JsonNode scopes,String activeSheet,boolean overwrite,boolean controlled) {
@@ -103,8 +187,12 @@ public final class AgentPlan {
     public static void validateForRun(JsonNode plan,JsonNode snapshot,JsonNode scopes,String activeSheet,boolean overwrite,boolean controlled,boolean formatOpen,boolean filterOpen,boolean formulaOpen,boolean mergeOpen,boolean structureOpen,boolean sheetOpen,boolean renameOpen){validateForRun(plan,snapshot,scopes,activeSheet,overwrite,controlled,formatOpen,filterOpen,formulaOpen,mergeOpen,structureOpen,sheetOpen,renameOpen,false);}
     public static void validateForRun(JsonNode plan,JsonNode snapshot,JsonNode scopes,String activeSheet,boolean overwrite,boolean controlled,boolean formatOpen,boolean filterOpen,boolean formulaOpen,boolean mergeOpen,boolean structureOpen,boolean sheetOpen,boolean renameOpen,boolean copyOpen){validateForRun(plan,snapshot,scopes,activeSheet,overwrite,controlled,formatOpen,filterOpen,formulaOpen,mergeOpen,structureOpen,sheetOpen,renameOpen,copyOpen,false);}
     public static void validateForRun(JsonNode plan,JsonNode snapshot,JsonNode scopes,String activeSheet,boolean overwrite,boolean controlled,boolean formatOpen,boolean filterOpen,boolean formulaOpen,boolean mergeOpen,boolean structureOpen,boolean sheetOpen,boolean renameOpen,boolean copyOpen,boolean deleteOpen) {
+        validateForRun(plan,snapshot,scopes,activeSheet,overwrite,controlled,formatOpen,filterOpen,formulaOpen,mergeOpen,structureOpen,sheetOpen,renameOpen,copyOpen,deleteOpen,null);
+    }
+    public static void validateForRun(JsonNode plan,JsonNode snapshot,JsonNode scopes,String activeSheet,boolean overwrite,boolean controlled,boolean formatOpen,boolean filterOpen,boolean formulaOpen,boolean mergeOpen,boolean structureOpen,boolean sheetOpen,boolean renameOpen,boolean copyOpen,boolean deleteOpen,String scopeMode) {
         transport(plan);validate(plan,formatOpen,filterOpen,formulaOpen,mergeOpen,structureOpen,sheetOpen,renameOpen,copyOpen,deleteOpen);
         Set<String> datasets=new HashSet<>();Map<String,JsonNode> formatPatches=new HashMap<>(),filterPatches=new HashMap<>(),formulaPatches=new HashMap<>(),mergePatches=new HashMap<>(),structurePatches=new HashMap<>();
+        Map<String,String> stepTools=new HashMap<>();
         for(JsonNode step:plan.path("steps")){
             transport(step);String tool=text(step,"tool");JsonNode a=step.path("inputBindings");transport(a);
             require(!"write_result".equals(tool),"AI_CAPABILITY_BLOCKED: write_result 尚未迁移至受控链路");
@@ -112,15 +200,42 @@ public final class AgentPlan {
                 case "get_workbook_catalog": fields(a);break;
                 case "inspect_sheet": fields(a,"sheetId");target(a,snapshot,false);break;
                 case "read_range": fields(a,"sheetId","range");target(a,snapshot,true);break;
+                case "query_rows":
+                    fields(a,"sheetIds","headerRow","caseSensitive","trim","where","returnColumns","pageSize","cursor");
+                    require(a.path("where").isObject(),"AI_CAPABILITY_BLOCKED: query_rows 缺少 where 查询条件");break;
+                case "extract_scalar":
+                    fields(a,"source","select");
+                    scalarQuerySource(a.path("source"),stepTools);
+                    String select=text(a,"select");
+                    require(ScalarTools.isSelectAllowed(select),"AI_CAPABILITY_BLOCKED: 未注册的标量提取路径 "+select+"（仅 "+ScalarTools.selectContract()+"）");break;
+                case "compute_scalar":
+                    fields(a,"op","left","right","scale");
+                    String scalarOp=text(a,"op");
+                    require(ScalarTools.OPS.contains(scalarOp),"AI_CAPABILITY_BLOCKED: 未注册标量运算 "+scalarOp);
+                    scalarOperand(a.path("left"),stepTools);
+                    scalarOperand(a.path("right"),stepTools);
+                    if(a.has("scale"))require(a.path("scale").isIntegralNumber()&&WriteManifest.sameIntegral(a.path("scale"),a.path("scale").asInt())&&a.path("scale").asInt()>=0&&a.path("scale").asInt()<=6,"AI_CAPABILITY_BLOCKED: 标量精度必须0至6");break;
+                case ScalarTools.COUNT_DISTINCT_TOOL:
+                    fields(a,"sheetId","columnName","headerRow");
+                    WorkbookQueryService.validateDistinctSource(snapshot,a);
+                    break;
                 case "build_dataset":
-                    fields(a,"sheetId","range","headerRow","includeHidden","includeFiltered","formulaPolicy");target(a,snapshot,true);
+                    fields(a,"sheetId","range","headerRow","includeHidden","includeFiltered","formulaPolicy","columns","skipBlankColumn");
+                    target(a,snapshot,true);
+                    if (a.has("columns")) {
+                        strings(a.path("columns"), "build_dataset.columns");
+                        require(a.path("columns").size() > 0, "build_dataset.columns 不能为空");
+                    }
+                    if (a.has("skipBlankColumn")) {
+                        require(a.path("skipBlankColumn").isTextual() && a.has("columns"), "skipBlankColumn 需要指定投影列");
+                    }
                     require(a.path("headerRow").isBoolean()&&a.path("headerRow").asBoolean()&&a.path("includeHidden").isBoolean()&&a.path("includeHidden").asBoolean()&&a.path("includeFiltered").isBoolean()&&a.path("includeFiltered").asBoolean()&&"reject".equals(a.path("formulaPolicy").asText()),"AI_CAPABILITY_BLOCKED: 数据集口径参数无效");break;
-                case "aggregate_table":fields(a,"dataset","groupBy","sums");datasetRef(a.path("dataset"),datasets);strings(a.path("groupBy"));strings(a.path("sums"));break;
+                case "aggregate_table":fields(a,"dataset","groupBy","sums");datasetRef(a.path("dataset"),datasets);strings(a.path("groupBy"),"aggregate_table.groupBy");strings(a.path("sums"),"aggregate_table.sums");break;
                 case "join_tables":fields(a,"left","right","leftKey","rightKey","rightPrefix","cardinality");datasetRef(a.path("left"),datasets);datasetRef(a.path("right"),datasets);text(a,"leftKey");text(a,"rightKey");text(a,"rightPrefix");require("many-to-one".equals(a.path("cardinality").asText()),"AI_CAPABILITY_BLOCKED: 关联基数无效");break;
                 case "derive_columns":
                     fields(a,"dataset","columns","nullPolicy");datasetRef(a.path("dataset"),datasets);require("reject".equals(a.path("nullPolicy").asText())&&a.path("columns").isArray()&&a.path("columns").size()>0,"AI_CAPABILITY_BLOCKED: 计算列参数无效");
                     for(JsonNode c:a.path("columns")){fields(c,"name","op","left","right","scale","thenValue","elseValue");text(c,"name");String op=text(c,"op");require(Arrays.asList("add","subtract","multiply","divide","coalesce","if_gt").contains(op),"AI_CAPABILITY_BLOCKED: 计算列运算未注册");operand(c.path("left"));operand(c.path("right"));if(c.has("scale"))require(c.path("scale").isIntegralNumber()&&WriteManifest.sameIntegral(c.path("scale"),c.path("scale").asInt())&&c.path("scale").asInt()>=0&&c.path("scale").asInt()<=10,"AI_CAPABILITY_BLOCKED: 小数精度无效");if("if_gt".equals(op))require(c.has("thenValue")&&c.has("elseValue"),"AI_CAPABILITY_BLOCKED: 条件分支值缺失");}break;
-                case "check_data_quality":fields(a,"dataset","required","unique","nonNegative","failOnViolation");datasetRef(a.path("dataset"),datasets);int count=0;for(String k:Arrays.asList("required","unique","nonNegative"))if(a.has(k)){strings(a.path(k));count+=a.path(k).size();}require(count>0&&(!a.has("failOnViolation")||a.path("failOnViolation").isBoolean()),"AI_CAPABILITY_BLOCKED: 质量规则无效");break;
+                case "check_data_quality":fields(a,"dataset","required","unique","nonNegative","failOnViolation");datasetRef(a.path("dataset"),datasets);int count=0;for(String k:Arrays.asList("required","unique","nonNegative"))if(a.has(k)){strings(a.path(k),"check_data_quality."+k);count+=a.path(k).size();}require(count>0&&(!a.has("failOnViolation")||a.path("failOnViolation").isBoolean()),"AI_CAPABILITY_BLOCKED: 质量规则无效");break;
                 case "apply_actions":
                     fields(a,"overwrite","actions","transportVersion");require(controlled,"CONTROLLED_DISABLED: 受控写入入口未开启");
                     require("controlled-values".equals(WriteManifest.classify(a.path("actions"),formatOpen,filterOpen,formulaOpen,mergeOpen,structureOpen,sheetOpen,renameOpen,copyOpen,deleteOpen)),"AI_CAPABILITY_BLOCKED: apply_actions 仅支持受控写入");
@@ -129,7 +244,7 @@ public final class AgentPlan {
                     else if(FormulaManifest.isFormulaGroup(a.path("actions"))){require("confirmed".equals(text(a,"overwrite"))&&overwrite,"WRITE_POLICY_DENIED: 公式写入必须明确授权");formulaPatches.put(text(step,"stepId"),FormulaManifest.preview(snapshot,a.path("actions").get(0),scopes).path("formulaPatch"));}
                     else if(MergeManifest.isMergeGroup(a.path("actions"))){require("confirmed".equals(text(a,"overwrite"))&&overwrite,"WRITE_POLICY_DENIED: 合并写入必须明确授权");mergePatches.put(text(step,"stepId"),MergeManifest.preview(snapshot,a.path("actions").get(0),scopes).path("mergePatch"));}
                     else if(StructureManifest.isStructureGroup(a.path("actions"))){require("confirmed".equals(text(a,"overwrite"))&&overwrite,"WRITE_POLICY_DENIED: 结构变更必须明确授权");structurePatches.put(text(step,"stepId"),StructureManifest.preview(snapshot,a.path("actions").get(0),scopes).path("structurePatch"));}
-                    else WriteManifest.create(snapshot,a.path("actions"),scopes,activeSheet,text(a,"overwrite"),overwrite);break;
+                    else WriteManifest.createForPlan(snapshot,a.path("actions"),scopes,activeSheet,text(a,"overwrite"),overwrite,scopeMode);break;
                 case "verify_result":
                     fields(a,"write","sheetId","range","kind","leftColumn","rightColumn","scale");target(a,snapshot,true);
                     require(a.path("write").isObject()&&a.path("write").size()==1&&a.path("write").has("$step"),"AI_CAPABILITY_BLOCKED: 验证必须绑定写步骤");
@@ -143,12 +258,25 @@ public final class AgentPlan {
                 default:throw new IllegalArgumentException("AI_CAPABILITY_BLOCKED: 未注册工具 "+tool);
             }
             if(Arrays.asList("build_dataset","aggregate_table","join_tables","derive_columns").contains(tool))datasets.add(text(step,"stepId"));
+            stepTools.put(text(step,"stepId"),tool);
         }
     }
     private static void transport(JsonNode n){WriteManifest.checkTransport(n);}
     private static void fields(JsonNode n,String... names){require(n.isObject(),"AI_CAPABILITY_BLOCKED: 工具参数必须为对象");Set<String> allowed=new HashSet<>(Arrays.asList(names));n.fieldNames().forEachRemaining(k->require(allowed.contains(k),"AI_CAPABILITY_BLOCKED: 非契约参数 "+k));}
-    private static void strings(JsonNode n){require(n.isArray(),"AI_CAPABILITY_BLOCKED: 字段列表必须为数组");for(JsonNode v:n)require(v.isTextual()&&!v.asText().trim().isEmpty(),"AI_CAPABILITY_BLOCKED: 字段名无效");}
+    private static void strings(JsonNode n,String field){require(n.isArray(),"AI_CAPABILITY_BLOCKED: "+field+" 字段列表必须为数组");for(JsonNode v:n)require(v.isTextual()&&!v.asText().trim().isEmpty(),"AI_CAPABILITY_BLOCKED: "+field+" 字段名无效");}
     private static void datasetRef(JsonNode n,Set<String> known){require(n.isObject()&&n.size()==1&&known.contains(n.path("$step").asText()),"AI_CAPABILITY_BLOCKED: 数据集必须引用上游数据集步骤");}
+    /** 阶段 3：extract_scalar.source 必须引用已声明依赖的 query_rows 步骤，不接受字面 resultRef/来源版本。 */
+    private static void scalarQuerySource(JsonNode n,Map<String,String> stepTools){
+        require(n.isObject()&&n.size()==1&&n.has("$step")&&n.path("$step").isTextual(),"AI_CAPABILITY_BLOCKED: extract_scalar.source 必须引用上游查询步骤");
+        require("query_rows".equals(stepTools.get(n.path("$step").asText())),"AI_CAPABILITY_BLOCKED: extract_scalar.source 只能引用 query_rows 步骤");
+    }
+    /** 阶段 3：compute_scalar 的操作数只能是数值常量或上游标量步骤（extract_scalar/compute_scalar）。 */
+    private static void scalarOperand(JsonNode n,Map<String,String> stepTools){
+        if(n.isNumber())return;
+        require(n.isObject()&&n.size()==1&&n.has("$step")&&n.path("$step").isTextual(),"AI_CAPABILITY_BLOCKED: 标量运算操作数必须是数值或上游标量步骤");
+        String referenced=stepTools.get(n.path("$step").asText());
+        require(ScalarTools.isScalarTool(referenced),"AI_CAPABILITY_BLOCKED: 标量运算只能引用上游标量步骤");
+    }
     private static void operand(JsonNode n){fields(n,"field","value");require(n.size()==1&&(n.has("field")||n.has("value")),"AI_CAPABILITY_BLOCKED: 计算操作数无效");if(n.has("field"))text(n,"field");else require(n.path("value").isValueNode(),"AI_CAPABILITY_BLOCKED: 常量必须为标量");}
     private static void target(JsonNode a,JsonNode snapshot,boolean range){JsonNode s=AgentTools.sheet(snapshot,text(a,"sheetId"));if(range){int[] r=AgentTools.range(text(a,"range"));require(r[2]<s.path("rowCount").asInt()&&r[3]<s.path("columnCount").asInt(),"AI_CAPABILITY_BLOCKED: 工具区域超出Sheet");}}
     public static void validate(JsonNode plan) { validate(plan,false); }

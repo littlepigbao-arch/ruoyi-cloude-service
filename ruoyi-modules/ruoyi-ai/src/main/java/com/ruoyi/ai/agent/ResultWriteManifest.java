@@ -21,7 +21,7 @@ public final class ResultWriteManifest {
         require(args.isObject(),"RESULT_WRITE_INVALID: 参数必须为对象");Set<String> allowed=new HashSet<>(Arrays.asList("dataset","sheetId","range","overwrite"));args.fieldNames().forEachRemaining(k->require(allowed.contains(k),"RESULT_WRITE_INVALID: 未注册参数 "+k));String target=text(args,"sheetId"),range=text(args,"range");validateSource(run,record,snapshot,args.path("dataset"),target);
         ArrayNode values=values(record.path("data"));
         int[] r=AgentTools.range(range);require(r[2]-r[0]+1==values.size()&&r[3]-r[1]+1==values.get(0).size(),"RESULT_WRITE_SHAPE: 目标必须精确匹配结果矩阵");ObjectNode action=obj().put("schemaVersion","2.0").put("type","setValues");action.set("target",obj().put("sheetId",target).put("range",range));action.set("values",values);
-        ObjectNode manifest=WriteManifest.create(snapshot,arr().add(action),run.path("writeScopes"),run.path("activeSheetId").asText(),text(args,"overwrite"),run.path("allowOverwrite").asBoolean());
+        ObjectNode manifest=WriteManifest.create(snapshot,arr().add(action),run.path("writeScopes"),run.path("activeSheetId").asText(),text(args,"overwrite"),run.path("allowOverwrite").asBoolean(),run.path("scopeMode").asText());
         ObjectNode frozen=obj();for(String field:Arrays.asList("resultRef","sourceRevision","runId","userId","workbookId","branchId","dataDigest","lineageDigest","lineage"))frozen.set(field,record.path(field).deepCopy());manifest.set("resultSource",frozen);return manifest;
     }
     static ArrayNode values(JsonNode data){

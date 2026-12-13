@@ -132,6 +132,8 @@ public class BatchWriteService {
             require(ownsBatchedLifecycle(run) && !run.has("batchPlanId") && run.path("workbookId").asLong() == workbook
                 && run.path("branchId").asLong() == branch && digest.equals(text(run, "requestHash")),
                 "WRITE_IDEMPOTENCY_CONFLICT");
+            // P1-2：返回历史创建回执前，null 指针路径先完成血缘硬校验。
+            requireHistoricalLineage(workbook, user);
             return created(run).put("creationVerified", true);
         });
     }
@@ -149,6 +151,8 @@ public class BatchWriteService {
             ObjectNode run = store.locked(matches.get(0));
             require(ownsBatchedLifecycle(run) && run.has("batchPlan") && run.path("workbookId").asLong() == workbook
                 && run.path("branchId").asLong() == branch && digest.equals(text(run, "requestHash")), "WRITE_IDEMPOTENCY_CONFLICT");
+            // P1-2：返回历史计划创建回执前，null 指针路径先完成血缘硬校验。
+            requireHistoricalLineage(workbook, user);
             return planCreated(run).put("creationVerified", true);
         });
     }
@@ -185,6 +189,8 @@ public class BatchWriteService {
                 require(ownsBatchedLifecycle(prior) && prior.has("batchPlan") && prior.path("workbookId").asLong() == workbook
                     && prior.path("branchId").asLong() == branch && requestHash.equals(text(prior, "requestHash")),
                     "WRITE_IDEMPOTENCY_CONFLICT");
+                // P1-2：幂等重放返回历史计划前，null 指针路径先完成血缘硬校验。
+                requireHistoricalLineage(workbook, user);
                 return planCreated(prior);
             }
             ObjectNode binding = req.deepCopy().put("userId", user);
@@ -335,6 +341,8 @@ public class BatchWriteService {
         ObjectNode preview = store.get(planId);
         planState(preview, planId, user);
         guard.lock(id(preview, "workbookId"), user);
+        // P1-2：getPlan/continuePlan/cancelPlan 共用此门，必须先过血缘门再读取任何计划事实。
+        requireHistoricalLineage(id(preview, "workbookId"), user);
         ObjectNode anchor = store.locked(planId);
         planState(anchor, planId, user);
         return anchor;
@@ -348,16 +356,18 @@ public class BatchWriteService {
     public ObjectNode listPlans(long workbook, long branch, long user, int page, int pageSize) {
         require(page > 0 && page <= 1000000 && pageSize > 0 && pageSize <= 50, "BATCH_PLAN_INVALID: 无效分页");
         AiWorkbook book = workbooks.selectById(workbook, user);
-        require(book != null && Objects.equals(book.getCurrentBranchId(), branch)
-            && versions.selectBranch(workbook, branch, user) != null, "BATCH_PLAN_NOT_FOUND");
+        require(book != null, "BATCH_PLAN_NOT_FOUND");
+        // 选项 A（2026-12-06）：仅 currentBranchId==null 时把活动分支解析为 main；非空语义不变。
+        long active = activeBranchId(book, user, branchLookup(), lineageLookup());
+        require(active == branch && versions.selectBranch(workbook, active, user) != null, "BATCH_PLAN_NOT_FOUND");
         String where = " from ai_agent_run where user_id=? and workbook_id=? and branch_id=?"
             + " and JSON_UNQUOTE(JSON_EXTRACT(state_json,'$.kind'))='BATCH_WRITE'"
             + " and JSON_TYPE(JSON_EXTRACT(state_json,'$.batchPlan'))='OBJECT'"
             + " and JSON_UNQUOTE(JSON_EXTRACT(state_json,'$.batchPlanId'))=run_id";
-        long total = store.db.queryForObject("select count(*)" + where, Long.class, user, workbook, branch);
+        long total = store.db.queryForObject("select count(*)" + where, Long.class, user, workbook, active);
         ArrayNode items = arr();
         for (String state : store.db.queryForList("select state_json" + where + " order by created_at desc,run_id desc limit ? offset ?",
-            String.class, user, workbook, branch, pageSize, (page - 1) * pageSize)) {
+            String.class, user, workbook, active, pageSize, (page - 1) * pageSize)) {
             items.add(projectPlan((ObjectNode) parse(state)));
         }
         return obj().put("total", total).put("page", page).put("pageSize", pageSize).set("items", items);
@@ -461,14 +471,56 @@ public class BatchWriteService {
     @SuppressWarnings("unchecked") private Map<String, Object> current(ObjectNode r) {
         long w = r.path("workbookId").asLong(), b = r.path("branchId").asLong(), u = r.path("userId").asLong();
         AiWorkbook book = workbooks.selectByIdForUpdate(w, u);
-        require(book != null && Objects.equals(book.getCurrentBranchId(), b), "WRITE_VERSION_CONFLICT: 工作簿或分支已变化");
-        Map<String, Object> branch = versions.selectBranchForUpdate(w, b, u); require(branch != null, "WRITE_FORBIDDEN: 分支无权访问");
-        Map<String, Object> draft = versions.selectWorkingStateForUpdate(w, b, u);
+        require(book != null, "WRITE_VERSION_CONFLICT: 工作簿或分支已变化");
+        // 选项 A：仅 currentBranchId==null 时用 main 作为活动分支；非空（含失效）语义不变。
+        long active = activeBranchId(book, u, branchLookup(), lineageLookup());
+        require(active == b, "WRITE_VERSION_CONFLICT: 工作簿或分支已变化");
+        Map<String, Object> branch = versions.selectBranchForUpdate(w, active, u); require(branch != null, "WRITE_FORBIDDEN: 分支无权访问");
+        Map<String, Object> draft = versions.selectWorkingStateForUpdate(w, active, u);
         String content = draft == null ? book.getContent() : String.valueOf(draft.get("content")); String loaded = ContentHashUtils.sha256(content);
         require(draft == null || loaded.equals(draft.get("contentHash")), "WRITE_VERSION_CONFLICT: 草稿完整性错误");
         Map<String, Object> state = new HashMap<>(); state.put("content", content); state.put("loadedRevision", loaded);
         state.put("draftVersion", draft == null ? -1L : ((Number) draft.get("version")).longValue()); state.put("branch", branch); state.put("draft", draft);
         return state;
+    }
+    /** 选项 A + Phase 1：仅 null 兜底 main；落 main 前做血缘校验，非空只审计且原样返回 current。 */
+    static long activeBranchId(AiWorkbook book, long user, BranchResolution.Lookup lookup, BranchLineage.Lookup lineage) {
+        Long current = book.getCurrentBranchId();
+        if (current != null) {
+            Map<String, Object> branch = lookup.byId(book.getWorkbookId(), current, user);
+            if (branch != null) BranchLineage.audit(book, user, branch, lineage);
+            return current;
+        }
+        Map<String, Object> main = lookup.main(book.getWorkbookId(), user);
+        if (main == null) throw new IllegalArgumentException(BranchResolution.branchNotInitialized(book.getWorkbookId(), null));
+        BranchLineage.require(book, user, main, lineage);
+        return BranchResolution.branchId(main, book.getWorkbookId());
+    }
+    /**
+     * P1-2：C2 历史结果入口（registerPlan 重放 / resolvePlanCreation / resolveBatchCreation /
+     * getPlan / continuePlan / cancelPlan / view / create 重放 / mutate 系）的 null 指针血缘硬门，
+     * 并在非空指针路径只做 audit。currentBranchId==null 时 {@link #activeBranchId} 会走
+     * BranchLineage（A3 init 标记 + A1 内容绑定）硬校验，失败即拒绝返回任何历史事实；非空指针
+     * 保持 Phase 1 语义（仅审计日志、不改变返回值）。未找到历史时各入口仍走自己的
+     * creationVerified=false / 任务不存在契约（调用点都在归属与存在性判定之后）。
+     */
+    private void requireHistoricalLineage(long workbookId, long user) {
+        AiWorkbook book = workbooks.selectByIdForUpdate(workbookId, user);
+        if (book != null) activeBranchId(book, user, branchLookup(), lineageLookup());
+    }
+    private BranchResolution.Lookup branchLookup() {
+        return new BranchResolution.Lookup() {
+            public Map<String, Object> byId(long workbookId, long branchId, long userId) { return versions.selectBranch(workbookId, branchId, userId); }
+            public Map<String, Object> main(long workbookId, long userId) { return versions.selectMainBranch(workbookId, userId); }
+        };
+    }
+    private BranchLineage.Lookup lineageLookup() {
+        return new BranchLineage.Lookup() {
+            public Map<String, Object> commitById(String commitId) { return versions.selectCommitById(commitId); }
+            public Map<String, Object> initCommit(long workbookId, long branchId) { return versions.selectInitCommit(workbookId, branchId); }
+            public java.util.Date initCommitCreatedTime(long workbookId, long branchId) { return versions.selectInitCommitCreatedTime(workbookId, branchId); }
+            public Map<String, Object> snapshotByCommit(String commitId) { return versions.selectSnapshotByCommitId(commitId); }
+        };
     }
     private void sameVersion(ObjectNode binding, Map<String, Object> current) {
         Map<String, Object> branch = (Map<String, Object>) current.get("branch");
@@ -487,7 +539,11 @@ public class BatchWriteService {
     }
     private ObjectNode mutate(String runId, long user, Function<ObjectNode, ObjectNode> fn) {
         ObjectNode preview = store.get(runId); require(preview.path("userId").asLong() == user, "任务不存在或无权访问");
-        return tx.execute(status -> { guard.lock(preview.path("workbookId").asLong(), user); ObjectNode r = store.locked(runId), before = r.deepCopy(); ObjectNode out = fn.apply(r); if (!r.equals(before)) store.save(r); return out; });
+        return tx.execute(status -> {
+            guard.lock(preview.path("workbookId").asLong(), user);
+            // P1-2：任何重放/回执/继续路径先做血缘校验（null 硬拒绝、非空仅 audit），再决定是否返回历史事实。
+            requireHistoricalLineage(preview.path("workbookId").asLong(), user);
+            ObjectNode r = store.locked(runId), before = r.deepCopy(); ObjectNode out = fn.apply(r); if (!r.equals(before)) store.save(r); return out; });
     }
 
     /**
@@ -508,6 +564,8 @@ public class BatchWriteService {
         long workbook = req.path("workbookId").asLong(); String requestHash = planRequestHash == null ? WriteManifest.digest(req) : planRequestHash;
         return tx.execute(status -> {
             guard.lock(workbook, user);
+            // P1-2：幂等重放前先做血缘校验（null 硬拒绝、非空仅 audit），避免旧历史 requestId 直接返回事实。
+            requireHistoricalLineage(workbook, user);
             List<String> ids = store.db.queryForList("select run_id from ai_agent_run where user_id=? and request_id=?", String.class, user, requestId);
             if (!ids.isEmpty()) { ObjectNode existing = store.locked(ids.get(0)); require(ownsBatchedLifecycle(existing) && !existing.has("batchPlanId") && requestHash.equals(existing.path("requestHash").asText()), "WRITE_IDEMPOTENCY_CONFLICT: 相同请求ID参数不同"); return progressView(existing); }
             ObjectNode r = obj().put("runId", planAnchor != null ? planId : UUID.randomUUID().toString()).put("requestHash", requestHash).put("requestId", requestId).put("userId", user)
@@ -948,7 +1006,11 @@ public class BatchWriteService {
         return out;
     }
     public ObjectNode view(String effectId, long user) {
-        ObjectNode r = store.get(runOf(effectId)); require(r.path("userId").asLong() == user, "任务不存在或无权访问");
-        return progressView(r);
+        return tx.execute(status -> {
+            ObjectNode r = store.get(runOf(effectId)); require(r.path("userId").asLong() == user, "任务不存在或无权访问");
+            // P1-2：返回历史批次账本（effectStatus/批次状态/检查点）前先过血缘门；归属校验保持在门禁之前，避免存在性泄漏。
+            requireHistoricalLineage(r.path("workbookId").asLong(), user);
+            return progressView(r);
+        });
     }
 }

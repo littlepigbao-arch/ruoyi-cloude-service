@@ -1,6 +1,8 @@
 package com.ruoyi.ai.controller;
 
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.ruoyi.ai.domain.AiMessage;
+import com.ruoyi.ai.domain.dto.ChatQueryRequest;
 import com.ruoyi.ai.domain.dto.ChatRequest;
 import com.ruoyi.ai.domain.dto.ChatResponse;
 import com.ruoyi.ai.service.AiChatService;
@@ -38,6 +40,17 @@ public class AiChatController
     public R<ChatResponse> chat(@RequestBody ChatRequest req)
     {
         return aiChatService.chat(req);
+    }
+
+    /**
+     * 普通聊天只读分页查询（P1-3）：入参 {workbookId, spec}，spec 与 WorkbookQueryService 白名单一致。
+     * 不调用模型、不写工作簿/草稿；spec 非法或 cursor 失效返回 409 + 明确消息。
+     */
+    @PostMapping("/chat/query")
+    public R<ObjectNode> query(@RequestBody ChatQueryRequest request)
+    {
+        return aiChatService.query(request == null ? null : request.getWorkbookId(),
+            request == null ? null : request.getSpec());
     }
 
     /**
