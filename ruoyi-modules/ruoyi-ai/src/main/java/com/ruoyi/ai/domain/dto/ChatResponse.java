@@ -1,5 +1,8 @@
 package com.ruoyi.ai.domain.dto;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.databind.JsonNode;
+
 import java.util.List;
 
 /**
@@ -21,6 +24,13 @@ public class ChatResponse
     /** 预留，默认 false */
     private Boolean needFeedback = false;
 
+    /**
+     * 阶段 2A：普通聊天只读查询的结构化结果（hits/totals/complete/source 等）。
+     * 可选字段，缺省时 JSON 中不出现，保持旧响应兼容。
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private JsonNode queryResult;
+
     public String getReply() { return reply; }
     public void setReply(String reply) { this.reply = reply; }
 
@@ -32,4 +42,7 @@ public class ChatResponse
 
     public Boolean getNeedFeedback() { return needFeedback; }
     public void setNeedFeedback(Boolean needFeedback) { this.needFeedback = needFeedback; }
+
+    public JsonNode getQueryResult() { return queryResult; }
+    public void setQueryResult(JsonNode queryResult) { this.queryResult = queryResult; }
 }

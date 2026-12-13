@@ -25,6 +25,15 @@ public class ChatRequest
     /** 客户端元信息 */
     private Map<String, Object> clientMeta;
 
+    /**
+     * 阶段 2A：客户端发送时页面所基于的服务器草稿版本（可选）。
+     * 服务端查询使用服务器当前草稿；若两者不同，回复必须说明"基于服务器版本"。
+     */
+    private String loadedRevision;
+
+    /** 阶段 2A：客户端当前分支（可选）。与服务器当前分支不一致时拒绝查询，避免跨分支误导。 */
+    private Long branchId;
+
     public String getMessage() { return message; }
     public void setMessage(String message) { this.message = message; }
 
@@ -39,4 +48,10 @@ public class ChatRequest
 
     public Map<String, Object> getClientMeta() { return clientMeta; }
     public void setClientMeta(Map<String, Object> clientMeta) { this.clientMeta = clientMeta; }
+
+    public String getLoadedRevision() { return loadedRevision; }
+    public void setLoadedRevision(String loadedRevision) { this.loadedRevision = loadedRevision; }
+
+    public Long getBranchId() { return branchId; }
+    public void setBranchId(Long branchId) { this.branchId = branchId; }
 }

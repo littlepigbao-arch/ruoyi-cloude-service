@@ -118,9 +118,45 @@ public class ControlledWriteService {
         }
         r.set("call",c);r.put("status",cancel?"CANCELLING":"PAUSED").put("message","RESULT_UNKNOWN: 在途结果需核实；保留调用、输出和租约归属，不自动重放");return true;
     }
+    /** 选项 A + Phase 1：仅 null 兜底 main；落 main 前做血缘校验，非空只审计且原样返回 current。 */
+    static long activeBranchId(AiWorkbook book, long user, BranchResolution.Lookup lookup, BranchLineage.Lookup lineage) {
+        Long current = book.getCurrentBranchId();
+        if (current != null) {
+            Map<String, Object> branch = lookup.byId(book.getWorkbookId(), current, user);
+            if (branch != null) BranchLineage.audit(book, user, branch, lineage);
+            return current;
+        }
+        Map<String, Object> main = lookup.main(book.getWorkbookId(), user);
+        if (main == null) throw new IllegalArgumentException(BranchResolution.branchNotInitialized(book.getWorkbookId(), null));
+        BranchLineage.require(book, user, main, lineage);
+        return BranchResolution.branchId(main, book.getWorkbookId());
+    }
+    private BranchResolution.Lookup branchLookup() {
+        return new BranchResolution.Lookup() {
+            public Map<String, Object> byId(long workbookId, long branchId, long userId) { return versions.selectBranch(workbookId, branchId, userId); }
+            public Map<String, Object> main(long workbookId, long userId) { return versions.selectMainBranch(workbookId, userId); }
+        };
+    }
+    private BranchLineage.Lookup lineageLookup() {
+        return new BranchLineage.Lookup() {
+            public Map<String, Object> commitById(String commitId) { return versions.selectCommitById(commitId); }
+            public Map<String, Object> initCommit(long workbookId, long branchId) { return versions.selectInitCommit(workbookId, branchId); }
+            public java.util.Date initCommitCreatedTime(long workbookId, long branchId) { return versions.selectInitCommitCreatedTime(workbookId, branchId); }
+            public Map<String, Object> snapshotByCommit(String commitId) { return versions.selectSnapshotByCommitId(commitId); }
+        };
+    }
+    private long listBranchId(AiWorkbook book, long user) { return activeBranchId(book, user, branchLookup(), lineageLookup()); }
+
     private Map<String,Object> current(ObjectNode r) {
         long w=r.path("workbookId").asLong(),b=r.path("branchId").asLong(),u=r.path("userId").asLong();AiWorkbook book=workbooks.selectByIdForUpdate(w,u);
-        require(book!=null&&Objects.equals(book.getCurrentBranchId(),b),"WRITE_VERSION_CONFLICT: 工作簿或分支已变化");Map<String,Object> branch=versions.selectBranchForUpdate(w,b,u);require(branch!=null,"WRITE_FORBIDDEN: 分支无权访问");
+        require(book!=null,"WRITE_VERSION_CONFLICT: 工作簿或分支已变化");
+        // 2026-12-05：仅 currentBranchId 为 null 时兜底 main；非空时按 id 查、查不到仍按原契约拒绝。
+        Map<String,Object> resolved=AgentRunService.resolveBranchFallbackOnNullWithLineage(w,u,book,new AgentRunService.ReadOnlyBranchLookup(){
+            public Map<String,Object> byId(long workbookId,long branchId,long userId){return versions.selectBranch(workbookId,branchId,userId);}
+            public Map<String,Object> main(long workbookId,long userId){return versions.selectMainBranch(workbookId,userId);}
+        }, lineageLookup());
+        require(AgentRunService.requestedBranchMatches(resolved,b,w),"WRITE_VERSION_CONFLICT: 工作簿或分支已变化");
+        Map<String,Object> branch=versions.selectBranchForUpdate(w,b,u);require(branch!=null,"WRITE_FORBIDDEN: 分支无权访问");
         Map<String,Object> draft=versions.selectWorkingStateForUpdate(w,b,u);String content=draft==null?book.getContent():String.valueOf(draft.get("content"));String loaded=ContentHashUtils.sha256(content);
         require(draft==null||loaded.equals(draft.get("contentHash")),"WRITE_VERSION_CONFLICT: 草稿完整性错误");
         Map<String,Object> state=new HashMap<>();state.put("content",content);state.put("loadedRevision",loaded);state.put("draftVersion",draft==null?-1L:((Number)draft.get("version")).longValue());state.put("branch",branch);state.put("draft",draft);return state;
@@ -130,7 +166,7 @@ public class ControlledWriteService {
         require(binding.path("expectedDraftVersion").isIntegralNumber()&&binding.path("expectedBranchVersion").isIntegralNumber()&&binding.path("loadedRevision").isTextual(),"WRITE_VERSION_REQUIRED: 缺少实际已加载版本");
         require(WriteManifest.sameIntegral(binding.path("expectedDraftVersion"),((Number)current.get("draftVersion")).longValue())&&text(binding,"loadedRevision").equals(current.get("loadedRevision"))&&WriteManifest.sameIntegral(binding.path("expectedBranchVersion"),((Number)branch.get("version")).longValue()),"WRITE_VERSION_CONFLICT: 旧版本拒绝写入");
     }
-    private ObjectNode controlledManifest(JsonNode snapshot,JsonNode actions,JsonNode scopes,String activeSheetId,String overwrite,boolean allowOverwrite){
+    private ObjectNode controlledManifest(JsonNode snapshot,JsonNode actions,JsonNode scopes,String activeSheetId,String overwrite,boolean allowOverwrite,String scopeMode){
         if(StructureManifest.isStructureGroup(actions)){
             String type=actions.get(0).path("type").asText();require("createSheet".equals(type)?sheetActionsEnabled():"renameSheet".equals(type)?sheetRenameActionsEnabled():"copySheet".equals(type)?sheetCopyActionsEnabled():"deleteSheet".equals(type)?sheetDeleteActionsEnabled():structureActionsEnabled(),"AI_CAPABILITY_BLOCKED: B8c 结构写入尚未开放");
             require("confirmed".equals(overwrite)&&allowOverwrite,"WRITE_POLICY_DENIED: Sheet 结构变更必须明确授权");
@@ -156,13 +192,15 @@ public class ControlledWriteService {
             require("confirmed".equals(overwrite)&&allowOverwrite,"WRITE_POLICY_DENIED: 格式覆盖必须明确授权");
             return WriteManifest.previewB5Format(snapshot,actions.get(0),scopes);
         }
-        return WriteManifest.create(snapshot,actions,scopes,activeSheetId,overwrite,allowOverwrite);
+        return WriteManifest.create(snapshot,actions,scopes,activeSheetId,overwrite,allowOverwrite,scopeMode);
     }
     /** Only recent, current-version, completed read-only results are offered; selection is revalidated on create. */
     public ArrayNode resultArtifacts(long workbook,long user){require(resultWritesEnabled(),"AI_CAPABILITY_BLOCKED: B9 结果选择未开放");return tx.execute(status->{
-        guard.lock(workbook,user);AiWorkbook book=workbooks.selectByIdForUpdate(workbook,user);ObjectNode binding=obj().put("userId",user).put("workbookId",workbook).put("branchId",book.getCurrentBranchId());
+        guard.lock(workbook,user);AiWorkbook book=workbooks.selectByIdForUpdate(workbook,user);
+        long activeBranch=listBranchId(book,user);
+        ObjectNode binding=obj().put("userId",user).put("workbookId",workbook).put("branchId",activeBranch);
         Map<String,Object> state=current(binding);JsonNode snapshot=parse(String.valueOf(state.get("content")));binding.put("revision",hash(snapshot));ArrayNode out=arr();
-        List<Map<String,Object>> candidates=store.db.queryForList("select a.artifact_id,a.run_id from ai_analysis_artifact a join ai_agent_run r on r.run_id=a.run_id and r.user_id=a.user_id where a.user_id=? and r.workbook_id=? and r.branch_id=? and r.status='COMPLETED' and a.source_revision=? order by a.created_at desc,a.artifact_id limit 30",user,workbook,book.getCurrentBranchId(),binding.path("revision").asText());
+        List<Map<String,Object>> candidates=store.db.queryForList("select a.artifact_id,a.run_id from ai_analysis_artifact a join ai_agent_run r on r.run_id=a.run_id and r.user_id=a.user_id where a.user_id=? and r.workbook_id=? and r.branch_id=? and r.status='COMPLETED' and a.source_revision=? order by a.created_at desc,a.artifact_id limit 30",user,workbook,activeBranch,binding.path("revision").asText());
         for(Map<String,Object> candidate:candidates){try{
             ObjectNode source=store.get(String.valueOf(candidate.get("run_id"))),record=store.artifactRecord(source,String.valueOf(candidate.get("artifact_id"))),selection=obj().put("sourceRunId",text(source,"runId"));
             for(String key:Arrays.asList("resultRef","sourceRevision","dataDigest","lineageDigest"))selection.set(key,record.path(key));SelectedResultSource.record(store,binding,selection,snapshot);
@@ -182,7 +220,9 @@ public class ControlledWriteService {
     // inlines are rejected like any other ineligible candidate instead of being reported as "inline only".
     // Write-back keeps its own list, budget and server-side revalidation, untouched.
     public ObjectNode readOnlyResults(long workbook,long user){require(guard.enabled(),"AI_CAPABILITY_BLOCKED: 只读结果预览未开放");return tx.execute(status->{
-        guard.lock(workbook,user);AiWorkbook book=workbooks.selectByIdForUpdate(workbook,user);ObjectNode binding=obj().put("userId",user).put("workbookId",workbook).put("branchId",book.getCurrentBranchId());
+        guard.lock(workbook,user);AiWorkbook book=workbooks.selectByIdForUpdate(workbook,user);
+        long activeBranch=listBranchId(book,user);
+        ObjectNode binding=obj().put("userId",user).put("workbookId",workbook).put("branchId",activeBranch);
         Map<String,Object> state=current(binding);String revision=hash(parse(String.valueOf(state.get("content"))));
         List<Map<String,Object>> candidates=store.db.queryForList(
             "select a.artifact_id,a.storage_kind,a.row_count,a.source_revision,a.run_id,"
@@ -204,7 +244,7 @@ public class ControlledWriteService {
             +"and JSON_SEARCH(JSON_EXTRACT(r.state_json,'$.completedSteps[*].tool'),'one','apply_actions') is null "
             +"and JSON_SEARCH(JSON_EXTRACT(r.state_json,'$.completedSteps[*].tool'),'one','write_result') is null "
             +"order by a.created_at desc,a.artifact_id limit 30",
-            user,workbook,book.getCurrentBranchId(),revision,revision);
+            user,workbook,activeBranch,revision,revision);
         ArrayNode items=arr();int inline=0;
         for(Map<String,Object> candidate:candidates){
             String storageKind=String.valueOf(candidate.get("storage_kind"));
@@ -249,23 +289,27 @@ public class ControlledWriteService {
         return SelectedResultSource.prepare(store,r,req.path("resultArtifact"),args,snapshot);
     }
     public ObjectNode create(ObjectNode req,long user){WriteManifest.checkTransport(req);require(enabled,"CONTROLLED_DISABLED: 新受控写入入口未开启");require(!req.has("snapshot"),"SNAPSHOT_WRITE_BLOCKED");require(!req.has("resultSheetAuthorization")||req.has("resultArtifact"),"RESULT_SHEET_INVALID: 结构结果授权必须绑定真实来源");require(!req.has("resultTarget")||req.has("resultArtifact"),"RESULT_WRITE_INVALID: 目标缺少来源");String requestId=text(req,"requestId");require(requestId.length()<=80,"请求ID过长");long workbook=req.path("workbookId").asLong();String requestHash=WriteManifest.digest(req);
-        return tx.execute(status->{guard.lock(workbook,user);List<String> ids=store.db.queryForList("select run_id from ai_agent_run where user_id=? and request_id=?",String.class,user,requestId);
+        return tx.execute(status->{guard.lock(workbook,user);
+            // P1-2：幂等重放前，null 指针路径先完成血缘硬校验，避免旧历史 requestId 直接返回事实。
+            AiWorkbook replayBook=workbooks.selectByIdForUpdate(workbook,user);
+            if(replayBook!=null&&replayBook.getCurrentBranchId()==null){activeBranchId(replayBook,user,branchLookup(),lineageLookup());}
+            List<String> ids=store.db.queryForList("select run_id from ai_agent_run where user_id=? and request_id=?",String.class,user,requestId);
             if(!ids.isEmpty()){ObjectNode existing=store.locked(ids.get(0));require("CONTROLLED_WRITE".equals(existing.path("kind").asText())&&requestHash.equals(existing.path("requestHash").asText()),"WRITE_IDEMPOTENCY_CONFLICT: 相同请求ID参数不同");return view(existing);}
             ObjectNode r=obj().put("runId",UUID.randomUUID().toString()).put("requestHash",requestHash).put("requestId",requestId).put("userId",user).put("workbookId",workbook).put("branchId",req.path("branchId").asLong()).put("version",0).put("eventSeq",0).put("kind","CONTROLLED_WRITE").put("transportVersion",2).put("status","EXECUTING").put("goal","受控值写入").put("persistenceStatus","NOT_SAVED").put("deadline",System.currentTimeMillis()+900000);
             String entry=req.path("entryPoint").asText("explicit");require(req.path("goal").asText("").length()<=8000,"请求过长");if(req.hasNonNull("goal"))r.put("goal",req.path("goal").asText());require(Arrays.asList("explicit","ordinary-ai","plan-agent").contains(entry),"WRITE_ENTRY_INVALID");r.put("entryPoint",entry);
             if(req.hasNonNull("conversationId")){require(!store.db.queryForList("select conversation_id from ai_conversation where conversation_id=? and user_id=? and workbook_id=?",req.path("conversationId").asText(),user,workbook).isEmpty(),"WRITE_FORBIDDEN: 会话与工作簿不匹配");r.set("conversationId",req.get("conversationId"));}
-            r.set("constraints",arr());r.set("outputs",obj());r.set("completedSteps",arr());r.set("writeScopes",req.path("writeScopes").deepCopy());r.put("activeSheetId",req.path("activeSheetId").asText());r.put("allowOverwrite","confirmed".equals(req.path("overwrite").asText()));
+            r.set("constraints",arr());r.set("outputs",obj());r.set("completedSteps",arr());r.set("writeScopes",req.path("writeScopes").deepCopy());r.put("scopeMode",req.path("scopeMode").asText(""));r.put("activeSheetId",req.path("activeSheetId").asText());r.put("allowOverwrite","confirmed".equals(req.path("overwrite").asText()));
             r.set("expectedDraftVersion",req.path("expectedDraftVersion"));r.set("expectedBranchVersion",req.path("expectedBranchVersion"));r.set("loadedRevision",req.path("loadedRevision"));
             Map<String,Object> state=current(r);sameVersion(r,state);JsonNode snapshot=parse(String.valueOf(state.get("content")));r.put("revision",hash(snapshot));
             // Validate the whole group before reserving a lease or creating any call.
-            ObjectNode manifest=req.has("resultArtifact")?selectedManifest(r,req,snapshot):controlledManifest(snapshot,req.path("actions"),r.path("writeScopes"),r.path("activeSheetId").asText(),text(req,"overwrite"),r.path("allowOverwrite").asBoolean());
+            ObjectNode manifest=req.has("resultArtifact")?selectedManifest(r,req,snapshot):controlledManifest(snapshot,req.path("actions"),r.path("writeScopes"),r.path("activeSheetId").asText(),text(req,"overwrite"),r.path("allowOverwrite").asBoolean(),r.path("scopeMode").asText(""));
             store.db.update("insert ignore into ai_agent_lease(workbook_id) values(?)",workbook);String id=r.path("runId").asText();require(store.db.update("update ai_agent_lease set run_id=?,fencing_token=fencing_token+1,expires_at=? where workbook_id=? and run_id is null",id,System.currentTimeMillis()+120000,workbook)==1,"WRITE_LEASE_CONFLICT: 已有活动写入");r.put("fencingToken",store.db.queryForObject("select fencing_token from ai_agent_lease where workbook_id=?",Long.class,workbook));
             store.db.update("insert into ai_agent_run(run_id,user_id,workbook_id,branch_id,request_id,request_hash,status,state_json,row_version,updated_at,created_at) values(?,?,?,?,?,?,'EXECUTING',?,0,now(3),now(3))",id,user,workbook,r.path("branchId").asLong(),requestId,requestHash,r.toString());
             attach(r,manifest,state,"values");store.event(r,"CONTROLLED_READY","受控值清单已校验，等待客户端原位执行");store.save(r);return view(r);
         });
     }
     /** Called by the existing scheduler while workbook and run row locks are already held. */
-    public ObjectNode prepareLocked(ObjectNode r,JsonNode actions,String overwrite){require(enabled,"CONTROLLED_DISABLED");Map<String,Object> state=current(r);sameVersion(r,state);ObjectNode m=controlledManifest(parse(String.valueOf(state.get("content"))),actions,r.path("writeScopes"),r.path("activeSheetId").asText(),overwrite,r.path("allowOverwrite").asBoolean());return attach(r,m,state,r.path("planVersion").asInt()+":"+r.path("stepIndex").asInt());}
+    public ObjectNode prepareLocked(ObjectNode r,JsonNode actions,String overwrite){require(enabled,"CONTROLLED_DISABLED");Map<String,Object> state=current(r);sameVersion(r,state);ObjectNode m=controlledManifest(parse(String.valueOf(state.get("content"))),actions,r.path("writeScopes"),r.path("activeSheetId").asText(),overwrite,r.path("allowOverwrite").asBoolean(),r.path("scopeMode").asText(""));return attach(r,m,state,r.path("planVersion").asInt()+":"+r.path("stepIndex").asInt());}
     public ObjectNode prepareResultLocked(ObjectNode r,JsonNode args){require(resultWritesEnabled(),"AI_CAPABILITY_BLOCKED: B9 结果写回未开放");Map<String,Object> state=current(r);sameVersion(r,state);if(args.has("newSheet"))authorizeResultSheet(r,parse(String.valueOf(state.get("content"))));ObjectNode m=new AgentTools(store).prepareResultWrite(r,args,parse(String.valueOf(state.get("content"))));m.set("resultWriteArgs",args.deepCopy());return attach(r,m,state,r.path("planVersion").asInt()+":"+r.path("stepIndex").asInt());}
     private void recheckResultSource(ObjectNode r,ObjectNode manifest,JsonNode snapshot){if(!manifest.has("resultSource"))return;require(resultWritesEnabled(),"AI_CAPABILITY_BLOCKED: B9 保存已关闭");if(manifest.path("resultSheet").asBoolean())authorizeResultSheet(r,snapshot);ObjectNode recomputed=manifest.has("selectedResult")?SelectedResultSource.prepare(store,r,manifest.path("selectedResult"),manifest.path("resultWriteArgs"),snapshot):new AgentTools(store).prepareResultWrite(r,manifest.path("resultWriteArgs"),snapshot);for(String field:Arrays.asList("resultSource","actions","cells","structurePatch","structureReadback","resultSheet","writeScopes","overwrite"))require(WriteManifest.digest(recomputed.path(field)).equals(WriteManifest.digest(manifest.path(field))),"SOURCE_STALE: 冻结来源或结果清单已变化: "+field);}
     private ObjectNode attach(ObjectNode r,ObjectNode m,Map<String,Object> state,String step){String callId=UUID.nameUUIDFromBytes((r.path("runId").asText()+":"+step).getBytes(StandardCharsets.UTF_8)).toString();
@@ -274,7 +318,11 @@ public class ControlledWriteService {
         if(b8EffectEnabled)m.put("effectId",effects.reserve(r.path("runId").asText(),callId,m));
         ObjectNode c=obj().put("callId",callId).put("transportVersion",2).put("tool","apply_actions").put("status","PENDING").put("argsHash",WriteManifest.digest(m));if(m.has("effectId"))c.set("effectId",m.path("effectId"));c.set("manifest",m);r.set("call",c);store.call(r,c);return c;
     }
-    private ObjectNode mutate(String id,long user,Function<ObjectNode,ObjectNode> fn){ObjectNode preview=store.get(id);require(preview.path("userId").asLong()==user,"WRITE_FORBIDDEN");return tx.execute(status->{guard.lock(preview.path("workbookId").asLong(),user);ObjectNode r=store.locked(id),before=r.deepCopy();ObjectNode out=fn.apply(r);if(!r.equals(before))store.save(r);return out;});}
+    private ObjectNode mutate(String id,long user,Function<ObjectNode,ObjectNode> fn){ObjectNode preview=store.get(id);require(preview.path("userId").asLong()==user,"WRITE_FORBIDDEN");return tx.execute(status->{guard.lock(preview.path("workbookId").asLong(),user);
+        // P1-2：任何重放/回执/核实路径先做 null 指针血缘校验，再决定是否返回历史事实。
+        AiWorkbook replayBook=workbooks.selectByIdForUpdate(preview.path("workbookId").asLong(),user);
+        if(replayBook!=null&&replayBook.getCurrentBranchId()==null){activeBranchId(replayBook,user,branchLookup(),lineageLookup());}
+        ObjectNode r=store.locked(id),before=r.deepCopy();ObjectNode out=fn.apply(r);if(!r.equals(before))store.save(r);return out;});}
     private void lease(ObjectNode r){require(!store.db.queryForList("select workbook_id from ai_agent_lease where workbook_id=? and run_id=? and fencing_token=? and expires_at>?",r.path("workbookId").asLong(),r.path("runId").asText(),r.path("fencingToken").asLong(),System.currentTimeMillis()).isEmpty(),"RESULT_UNKNOWN: 写租约待核实，不得自动重放");}
     /** Compare the actual draft row returned by the mapper, not just the CAS update count. */
     static boolean savedDraftMatches(Map<String,Object> saved,Map<String,Object> expected,long version){

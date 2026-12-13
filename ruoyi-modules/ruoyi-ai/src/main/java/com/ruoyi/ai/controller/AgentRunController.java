@@ -30,6 +30,10 @@ public class AgentRunController {
     @PostMapping("/runs/{id}/tool-results") public R<?> results(@PathVariable String id,@RequestBody ObjectNode req){return R.ok(service.receipt(id,SecurityUtils.getUserId(),req));}
     @PostMapping("/runs/{id}/lease-heartbeat") public R<?> heartbeat(@PathVariable String id,@RequestBody ObjectNode req){return R.ok(service.heartbeat(id,SecurityUtils.getUserId(),req));}
     @PostMapping("/runs/{id}/cancel") public R<?> cancel(@PathVariable String id){return R.ok(service.cancel(id,SecurityUtils.getUserId()));}
+    @PostMapping("/runs/{id}/confirm-overwrite")
+    public R<?> confirmOverwrite(@PathVariable String id, @RequestBody ObjectNode req) {
+        return R.ok(service.confirmOverwrite(id, SecurityUtils.getUserId(), req));
+    }
     @PostMapping("/runs/{id}/resume") public R<?> resume(@PathVariable String id,@RequestBody ObjectNode req){return R.ok(service.resume(id,SecurityUtils.getUserId(),req));}
     @PostMapping("/runs/{id}/answers") public R<?> answer(@PathVariable String id,@RequestBody ObjectNode req){return R.ok(service.answer(id,SecurityUtils.getUserId(),req));}
     @ExceptionHandler(IllegalArgumentException.class) public R<?> badRequest(IllegalArgumentException e){return R.fail(409,e.getMessage());}

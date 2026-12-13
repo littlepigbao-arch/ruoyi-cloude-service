@@ -35,13 +35,56 @@ public class DatasetService {
         JsonNode s=AgentTools.sheet(snapshot,text(args,"sheetId"));int[] r=AgentTools.range(text(args,"range"));
         int[] bounds=AgentTools.effectiveBounds(s);
         require(r[0]==bounds[0]&&r[1]==bounds[1]&&r[2]>=bounds[2]&&r[3]==bounds[3], "RESULT_UNKNOWN: 数据范围必须从实际表头开始并覆盖全部有效行列");
-        ArrayNode columns=arr(),rows=arr();Set<String> names=new HashSet<>();
-        for(int c=r[1];c<=r[3];c++){JsonNode header=AgentTools.cell(s,r[0],c);require(header.path("f").asText("").isEmpty()&&header.path("v").isTextual(),"RESULT_UNKNOWN: 表头必须是无公式的字段名");String name=header.path("v").asText("").trim();require(!name.isEmpty()&&names.add(name),"表头为空或重复");columns.add(name);}
-        for(int i=r[0]+1;i<=r[2];i++){ObjectNode row=obj();boolean populated=false;
-            for(int c=r[1];c<=r[3];c++){JsonNode cell=AgentTools.cell(s,i,c);require(cell.path("f").asText("").isEmpty(),"数据集含未验证公式，请先使用确定性计算列");JsonNode v=cell.has("v")?cell.get("v"):NullNode.instance;row.set(columns.get(c-r[1]).asText(),v);if(!v.isNull()&&!v.asText().isEmpty())populated=true;}
-            if(populated)rows.add(row);
+        Map<String, Integer> selected = datasetColumns(s, r, args);
+        String skipBlank = null;
+        if (args.has("skipBlankColumn")) {
+            skipBlank = text(args, "skipBlankColumn");
+            require(args.has("columns") && selected.containsKey(skipBlank), "skipBlankColumn 必须是 columns 中的字段");
+        }
+        ArrayNode columns = arr(), rows = arr();
+        selected.keySet().forEach(columns::add);
+        for (int i = r[0] + 1; i <= r[2]; i++) {
+            // 投影只改变输出字段，整个来源范围仍受公式策略约束。
+            for (int c = r[1]; c <= r[3]; c++) {
+                require(AgentTools.cell(s, i, c).path("f").asText("").isEmpty(), "数据集含未验证公式，请先使用确定性计算列");
+            }
+            ObjectNode row = obj();
+            boolean populated = false;
+            for (Map.Entry<String, Integer> column : selected.entrySet()) {
+                JsonNode value = AgentTools.cell(s, i, column.getValue()).get("v");
+                row.set(column.getKey(), value);
+                if (value != null && !value.isNull() && !value.asText().isEmpty()) populated = true;
+            }
+            if (skipBlank != null && row.path(skipBlank).asText("").trim().isEmpty()) continue;
+            if (populated) rows.add(row);
         }
         ObjectNode result=obj();result.set("columns",columns);result.set("rows",rows);return result;
+    }
+    private static Map<String, Integer> datasetColumns(JsonNode sheet, int[] range, JsonNode args) {
+        Map<String, Integer> selected = new LinkedHashMap<>();
+        boolean projected = args.has("columns");
+        if (projected) {
+            JsonNode requested = args.path("columns");
+            require(requested.isArray() && requested.size() > 0, "columns 必须是非空字段数组");
+            for (JsonNode field : requested) {
+                String name = field.asText().trim();
+                require(field.isTextual() && !name.isEmpty() && !selected.containsKey(name), "columns 字段名为空或重复");
+                selected.put(name, null);
+            }
+        }
+        for (int c = range[1]; c <= range[3]; c++) {
+            JsonNode header = AgentTools.cell(sheet, range[0], c);
+            require(header.path("f").asText("").isEmpty(), "RESULT_UNKNOWN: 表头必须是无公式的字段名");
+            String name = header.path("v").asText("").trim();
+            if (projected && !selected.containsKey(name)) continue;
+            require(header.path("v").isTextual(), "RESULT_UNKNOWN: 表头必须是无公式的字段名");
+            require(!name.isEmpty() && selected.get(name) == null, "表头为空或重复");
+            selected.put(name, c);
+        }
+        for (Map.Entry<String, Integer> column : selected.entrySet()) {
+            require(column.getValue() != null, "字段不存在: " + column.getKey());
+        }
+        return selected;
     }
     public static void columns(JsonNode d, JsonNode required) {require(d.path("rows").isArray(),"输入不是数据集");for(JsonNode n:required){boolean found=false;for(JsonNode c:d.path("columns"))if(c.equals(n))found=true;require(found,"字段不存在: "+n.asText());}}
     public static ObjectNode aggregate(JsonNode d, JsonNode a) {

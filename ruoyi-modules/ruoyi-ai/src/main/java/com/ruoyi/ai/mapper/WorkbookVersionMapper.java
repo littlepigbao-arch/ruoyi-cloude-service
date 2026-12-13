@@ -14,10 +14,14 @@ public interface WorkbookVersionMapper
     long selectNextCommitNo(@Param("workbookId") Long workbookId);
     Map<String, Object> selectCommitByOperation(@Param("workbookId") Long workbookId, @Param("operationId") String operationId);
     Map<String, Object> selectCommit(@Param("workbookId") Long workbookId, @Param("commitId") String commitId, @Param("userId") Long userId);
+    Map<String, Object> selectCommitById(@Param("commitId") String commitId);
+    Map<String, Object> selectInitCommit(@Param("workbookId") Long workbookId, @Param("branchId") Long branchId);
+    java.util.Date selectInitCommitCreatedTime(@Param("workbookId") Long workbookId, @Param("branchId") Long branchId);
     List<Map<String, Object>> selectCommits(@Param("workbookId") Long workbookId, @Param("userId") Long userId);
     int insertCommit(Map<String, Object> commit);
     int insertSnapshot(Map<String, Object> snapshot);
     Map<String, Object> selectSnapshotByCommit(@Param("workbookId") Long workbookId, @Param("commitId") String commitId, @Param("userId") Long userId);
+    Map<String, Object> selectSnapshotByCommitId(@Param("commitId") String commitId);
     int updateBranchHead(@Param("workbookId") Long workbookId, @Param("branchId") Long branchId,
                          @Param("userId") Long userId, @Param("expectedVersion") Long expectedVersion,
                          @Param("headCommitId") String headCommitId);

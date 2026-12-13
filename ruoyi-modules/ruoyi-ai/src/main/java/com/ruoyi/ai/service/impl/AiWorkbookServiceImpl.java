@@ -81,6 +81,10 @@ public class AiWorkbookServiceImpl implements AiWorkbookService
             workbook.setCreateBy(username);
             workbook.setCreateTime(new Date());
             workbookMapper.insertWorkbook(workbook);
+            // A2：create_time 由 DB now(3) 写入，插入后必须回读 DB 值，再用于初始化/lineage 标记。
+            AiWorkbook created = workbookMapper.selectById(workbook.getWorkbookId(), userId);
+            if (created == null) return R.fail(500, "文档创建后回读失败");
+            workbook = created;
             versionService.initializeWorkbook(workbook, userId, username);
         }
         else

@@ -37,7 +37,7 @@ public class BatchWriteRecoveryIT extends TestCase {
     @Override protected void tearDown(){fixture.close();}
     private BatchWriteService newService() throws Exception {
         BatchWriteService s=new BatchWriteService(new AgentStore(fixture.db),fixture.guard,fixture.workbooks,fixture.versions,fixture.tx.getTransactionManager());
-        A1TestFixture.inject(s,"controlledEnabled",true);A1TestFixture.inject(s,"enabled",true);return s;
+        A1TestFixture.inject(s,"agentEnabled",true);A1TestFixture.inject(s,"controlledEnabled",true);A1TestFixture.inject(s,"enabled",true);return s;
     }
     /** A restarted scheduler over the same database, wired with a fresh batch service like production Spring wiring. */
     private AgentRunService restartedScheduler(BatchWriteService batches) throws Exception {

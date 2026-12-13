@@ -1,5 +1,7 @@
 package com.ruoyi.ai.service;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.ruoyi.ai.domain.AiMessage;
 import com.ruoyi.ai.domain.dto.ChatRequest;
 import com.ruoyi.ai.domain.dto.ChatResponse;
@@ -29,4 +31,13 @@ public interface AiChatService
      * @return 统一响应 R<List<AiMessage>>（按时间升序）
      */
     R<List<AiMessage>> history(String conversationId);
+
+    /**
+     * 普通聊天只读分页查询（P1-3）：不调用模型、不写工作簿/草稿。
+     *
+     * @param workbookId 工作簿 ID（服务端属主校验，统一 AI_WORKBOOK_UNAVAILABLE 错误）
+     * @param spec       WorkbookQueryService 白名单 spec（含 cursor）
+     * @return 与 ChatResponse.queryResult 同形状的有界结果
+     */
+    R<ObjectNode> query(Long workbookId, JsonNode spec);
 }

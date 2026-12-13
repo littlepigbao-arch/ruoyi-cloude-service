@@ -35,6 +35,38 @@ public class PromptBuilder
             "前端回读和服务端 CAS 保存前不能宣称动作成功；只输出建议，不把 Facade 返回值视为保存结果。"
     );
 
+    /**
+     * 阶段 2A：普通聊天有界两段式的第一段协议。模型需要整表/全列数据时只输出 query spec，
+     * 由服务端执行一次真实查询后再二次回答；字段与 WorkbookQueryService 白名单一致。
+     */
+    public static final String QUERY_CONTRACT = String.join("\n",
+            "【只读查询协议（最多一次，可选）】",
+            "只有当回答必须依赖整表/全列数据时（例如在某一列查找编号、按条件筛选记录、跨 Sheet 查找），第一段只输出 {\"query\":{...}}；不得同时输出 reply/actions，不得编造查询结果。",
+            "query 只允许这些字段：sheetIds（可选，稳定 Sheet ID 数组）、headerRow（可选，1-based，默认1）、caseSensitive（可选，默认true）、trim（可选，默认false）、where（必填）、returnColumns（可选，列引用数组）、pageSize（可选，1-100，默认20）。",
+            "where 为 {\"and\":[...]} 或 {\"or\":[...]}（最多2层、最多8个条件），或单个条件：{\"column\":{\"letter\":\"B\"},\"op\":\"equals\",\"values\":[\"...\"]}。column 只能三选一：letter（如 \"B\"）/ index（0-based 列号）/ name（headerRow 上的表头文本）。",
+            "op 仅允许：equals（整串精确，保留前导零/连字符/大小写，不做类型转换）、in（多个精确值）、contains（子串，必须显式声明）、gt/gte/lt/lte/eq（十进制数值比较）。",
+            "示例：{\"query\":{\"sheetIds\":[\"s1\"],\"where\":{\"column\":{\"letter\":\"B\"},\"op\":\"in\",\"values\":[\"225A2330-010-001\",\"225A2330-010-501\"]},\"returnColumns\":[{\"letter\":\"A\"},{\"letter\":\"C\"}]}}",
+            "不需要查询时照常输出 {\"reply\":...,\"actions\":[...],\"needFeedback\":false}。不得输出 SQL/JS/表达式。服务端最多执行一次查询，查询结果会作为下一条消息提供给你，届时只基于该结果回答。");
+
+    /** 阶段 2A：第二段（查询已执行）的系统规则。 */
+    public static final String QUERY_ANSWER_SYSTEM = String.join("\n",
+            "查询已由服务端执行，你不能再请求查询，也不能声称执行了未执行的操作。",
+            "只允许基于【查询结果】与上文已有信息回答。",
+            "若查询结果 status=INCOMPLETE：必须明确写出\"查询未完成\"及 reason，禁止下\"不存在\"的结论，也不得把未查到的部分当成无匹配。",
+            "若 status=COMPLETE：可以按结果回答；命中为 0 时才能说没有匹配。",
+            "必须说明结果基于服务器版本（source.revision 已给出）；用户页面若有未保存修改，不得把服务器结果冒充为页面当前内容。",
+            "不要输出 query、SQL 或任何代码执行请求。");
+
+    /**
+     * 把只读查询协议追加到 system prompt。独立方法便于按能力开关/入口复用。
+     */
+    public List<Map<String, String>> withQueryContract(List<Map<String, String>> messages)
+    {
+        if (messages == null || messages.isEmpty()) return messages;
+        messages.get(0).put("content", messages.get(0).get("content") + "\n" + QUERY_CONTRACT);
+        return messages;
+    }
+
     /** The candidate prompt is selected only by the same server format gate used by the manifest. */
     public List<Map<String, String>> buildMessages(ChatRequest req, List<AiMessage> dbHistory, boolean formatOpen)
     {
